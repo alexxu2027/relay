@@ -172,6 +172,21 @@ def test_cli_init_and_sync(server, team, tmp_path, monkeypatch, capsys):
     assert "a.txt: v1 by Alice - in sync" in capsys.readouterr().out
 
 
+def test_write_is_visible_to_collaborator_immediately(server, team):
+    """Regression: the response used to be sent before the commit, so an immediate read by a
+    collaborator could miss the write (seen in CI on Linux)."""
+    import httpx
+
+    alice, bob, _, pid, _ = team
+    a = httpx.Client(base_url=server, headers=alice.h)
+    b = httpx.Client(base_url=server, headers=bob.h)
+    for i in range(30):
+        r = a.post(f"/v1/projects/{pid}/log", json={"text": f"note {i}"})
+        assert r.status_code == 201
+        items = b.get(f"/v1/projects/{pid}/log").json()["items"]
+        assert len(items) == i + 1, f"write {i} not visible yet"
+
+
 def test_bad_token_is_reported(server, team, tmp_path, monkeypatch):
     _, _, _, pid, _ = team
     monkeypatch.setenv("RELAY_TOKEN", "rly_a_wrong")

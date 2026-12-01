@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from . import services as svc
-from .api import CSRF_COOKIE, SESSION_COOKIE, get_db
+from .api import CSRF_COOKIE, DB, SESSION_COOKIE
 from .errors import AppError, Unauthorized
 
 router = APIRouter(include_in_schema=False)
@@ -90,7 +90,7 @@ def _start_session(request: Request, db: Session, email: str, password: str, nxt
 
 
 @router.post("/login")
-def login_post(request: Request, email: str = Form(...), password: str = Form(...), csrf: str = Form(""), next: str = Form("/"), db: Session = Depends(get_db)):
+def login_post(request: Request, email: str = Form(...), password: str = Form(...), csrf: str = Form(""), next: str = Form("/"), db: Session = DB):
     try:
         _check_csrf(request, csrf)
         return _start_session(request, db, email, password, next)
@@ -106,7 +106,7 @@ def signup_post(
     display_name: str = Form(...),
     csrf: str = Form(""),
     next: str = Form("/"),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ):
     try:
         _check_csrf(request, csrf)
@@ -119,7 +119,7 @@ def signup_post(
 
 
 @router.post("/logout")
-def logout_post(request: Request, csrf: str = Form(""), db: Session = Depends(get_db)):
+def logout_post(request: Request, csrf: str = Form(""), db: Session = DB):
     actor = _actor(request, db)
     if actor is not None and hmac.compare_digest(request.cookies.get(CSRF_COOKIE, ""), csrf):
         svc.logout(db, actor)
@@ -132,7 +132,7 @@ def logout_post(request: Request, csrf: str = Form(""), db: Session = Depends(ge
 
 
 @router.get("/", response_class=HTMLResponse)
-def home(request: Request, db: Session = Depends(get_db)):
+def home(request: Request, db: Session = DB):
     actor = _actor(request, db)
     if actor is None:
         return RedirectResponse("/login", status_code=303)
@@ -140,7 +140,7 @@ def home(request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/projects")
-def create_project(request: Request, name: str = Form(...), csrf: str = Form(""), db: Session = Depends(get_db)):
+def create_project(request: Request, name: str = Form(...), csrf: str = Form(""), db: Session = DB):
     actor = _actor(request, db)
     if actor is None:
         return RedirectResponse("/login", status_code=303)
@@ -177,7 +177,7 @@ def _project_page(request: Request, db: Session, actor: svc.Actor, project_id: s
 
 
 @router.get("/p/{project_id}", response_class=HTMLResponse)
-def project_page(project_id: str, request: Request, db: Session = Depends(get_db)):
+def project_page(project_id: str, request: Request, db: Session = DB):
     actor = _actor(request, db)
     if actor is None:
         return RedirectResponse(f"/login?next=/p/{quote(project_id)}", status_code=303)
@@ -210,7 +210,7 @@ def upload_file(
     expected_version: int = Form(0),
     note: str = Form(""),
     csrf: str = Form(""),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ):
     s = request.app.state.settings
 
@@ -228,7 +228,7 @@ def upload_file(
 
 
 @router.get("/p/{project_id}/files/{artifact_id}/download")
-def download(project_id: str, artifact_id: str, request: Request, version: int | None = None, db: Session = Depends(get_db)):
+def download(project_id: str, artifact_id: str, request: Request, version: int | None = None, db: Session = DB):
     actor = _actor(request, db)
     if actor is None:
         return RedirectResponse("/login", status_code=303)
@@ -252,7 +252,7 @@ def add_note(
     reason: str = Form(""),
     accept_now: bool = Form(False),
     csrf: str = Form(""),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ):
     return _post(request, db, project_id, csrf, lambda a: svc.add_log_item(db, a, project_id, kind, text, reason, None, None, accept_now), "Added to the project log.")
 
@@ -266,18 +266,18 @@ def review(
     expected_revision: int = Form(...),
     reason: str = Form(""),
     csrf: str = Form(""),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ):
     return _post(request, db, project_id, csrf, lambda a: svc.review_log_item(db, a, project_id, item_id, action, expected_revision, reason), "Saved.")
 
 
 @router.post("/p/{project_id}/editing/{artifact_id}")
-def editing(project_id: str, artifact_id: str, request: Request, release: bool = Form(False), csrf: str = Form(""), db: Session = Depends(get_db)):
+def editing(project_id: str, artifact_id: str, request: Request, release: bool = Form(False), csrf: str = Form(""), db: Session = DB):
     return _post(request, db, project_id, csrf, lambda a: svc.claim_editing(db, a, project_id, artifact_id, release), "Saved.")
 
 
 @router.post("/p/{project_id}/invite")
-def invite(project_id: str, request: Request, role: str = Form("editor"), csrf: str = Form(""), db: Session = Depends(get_db)):
+def invite(project_id: str, request: Request, role: str = Form("editor"), csrf: str = Form(""), db: Session = DB):
     s = request.app.state.settings
 
     def do(actor):
@@ -294,7 +294,7 @@ def new_token(
     name: str = Form("AI connector"),
     can_write: bool = Form(False),
     csrf: str = Form(""),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ):
     s = request.app.state.settings
 
@@ -306,7 +306,7 @@ def new_token(
 
 
 @router.post("/p/{project_id}/tokens/{token_id}/revoke")
-def revoke_token(project_id: str, token_id: str, request: Request, csrf: str = Form(""), db: Session = Depends(get_db)):
+def revoke_token(project_id: str, token_id: str, request: Request, csrf: str = Form(""), db: Session = DB):
     return _post(request, db, project_id, csrf, lambda a: svc.revoke_access_token(db, a, token_id), "Token revoked.")
 
 
@@ -314,7 +314,7 @@ def revoke_token(project_id: str, token_id: str, request: Request, csrf: str = F
 
 
 @router.get("/oauth/consent", response_class=HTMLResponse)
-def consent_page(request: Request, req: str = "", db: Session = Depends(get_db)):
+def consent_page(request: Request, req: str = "", db: Session = DB):
     from . import oauth
 
     actor = _actor(request, db)
@@ -348,7 +348,7 @@ def consent_post(
     project_id: str = Form(""),
     allow_write: bool = Form(False),
     csrf: str = Form(""),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ):
     from . import oauth
 
@@ -368,7 +368,7 @@ def consent_post(
 
 
 @router.get("/invite/{token}", response_class=HTMLResponse)
-def invite_page(token: str, request: Request, db: Session = Depends(get_db)):
+def invite_page(token: str, request: Request, db: Session = DB):
     actor = _actor(request, db)
     try:
         preview = svc.invite_preview(db, token)
@@ -378,7 +378,7 @@ def invite_page(token: str, request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/invite/{token}")
-def invite_accept(token: str, request: Request, csrf: str = Form(""), db: Session = Depends(get_db)):
+def invite_accept(token: str, request: Request, csrf: str = Form(""), db: Session = DB):
     actor = _actor(request, db)
     if actor is None:
         return RedirectResponse(f"/login?next=/invite/{quote(token)}", status_code=303)

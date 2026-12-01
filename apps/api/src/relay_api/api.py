@@ -24,6 +24,11 @@ def get_db(request: Request):
     yield from request.app.state.db_scope()
 
 
+# scope="function": commit BEFORE the response is sent, so a collaborator who reads right
+# after a write always sees it (found by CI: the folder helper raced the commit).
+DB = Depends(get_db, scope="function")
+
+
 def bearer(request: Request) -> tuple[str | None, bool]:
     """Returns (token, from_cookie)."""
     auth = request.headers.get("authorization", "")
@@ -33,7 +38,7 @@ def bearer(request: Request) -> tuple[str | None, bool]:
     return tok, tok is not None
 
 
-def get_actor(request: Request, db: Session = Depends(get_db)) -> svc.Actor:
+def get_actor(request: Request, db: Session = DB) -> svc.Actor:
     token, from_cookie = bearer(request)
     if from_cookie and request.method not in ("GET", "HEAD", "OPTIONS"):
         sent = request.headers.get("x-csrf-token", "")
@@ -59,19 +64,19 @@ class LoginIn(BaseModel):
 
 
 @router.post("/auth/signup", status_code=201)
-def signup(body: SignupIn, request: Request, db: Session = Depends(get_db)):
+def signup(body: SignupIn, request: Request, db: Session = DB):
     user = svc.signup(db, body.email, body.password, body.display_name)
     return {"user_id": str(user.id), "email": user.email, "display_name": user.display_name}
 
 
 @router.post("/auth/login")
-def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
+def login(body: LoginIn, request: Request, db: Session = DB):
     raw, tok = svc.login(db, body.email, body.password, request.app.state.settings.session_days)
     return {"token": raw, "expires_at": svc._iso(tok.expires_at)}
 
 
 @router.post("/auth/logout", status_code=204)
-def logout(actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def logout(actor: svc.Actor = Depends(get_actor), db: Session = DB):
     svc.logout(db, actor)
     return Response(status_code=204)
 
@@ -98,19 +103,19 @@ class TokenIn(BaseModel):
 
 
 @router.post("/tokens", status_code=201)
-def create_token(body: TokenIn, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def create_token(body: TokenIn, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     raw, tok = svc.create_access_token(db, actor, body.project_id, body.name, body.can_write, body.days)
     return {"id": str(tok.id), "token": raw, "expires_at": svc._iso(tok.expires_at), "can_write": tok.can_write,
             "note": "Shown once. Store it somewhere safe."}
 
 
 @router.get("/projects/{project_id}/tokens")
-def list_tokens(project_id: str, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def list_tokens(project_id: str, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     return {"tokens": svc.list_access_tokens(db, actor, project_id)}
 
 
 @router.post("/tokens/{token_id}/revoke", status_code=204)
-def revoke_token(token_id: str, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def revoke_token(token_id: str, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     svc.revoke_access_token(db, actor, token_id)
     return Response(status_code=204)
 
@@ -123,18 +128,18 @@ class ProjectIn(BaseModel):
 
 
 @router.post("/projects", status_code=201)
-def create_project(body: ProjectIn, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def create_project(body: ProjectIn, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     p = svc.create_project(db, actor, body.name)
     return {"project_id": str(p.id), "name": p.name, "revision": p.revision}
 
 
 @router.get("/projects")
-def list_projects(actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def list_projects(actor: svc.Actor = Depends(get_actor), db: Session = DB):
     return {"projects": svc.list_projects(db, actor)}
 
 
 @router.get("/projects/{project_id}/state")
-def state(project_id: str, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def state(project_id: str, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     return svc.get_state(db, actor, project_id)
 
 
@@ -143,14 +148,14 @@ class InviteIn(BaseModel):
 
 
 @router.post("/projects/{project_id}/invites", status_code=201)
-def create_invite(project_id: str, body: InviteIn, request: Request, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def create_invite(project_id: str, body: InviteIn, request: Request, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     s = request.app.state.settings
     raw, inv = svc.create_invite(db, actor, project_id, body.role, s.invite_hours)
     return {"invite_url": f"{s.base_url}/invite/{raw}", "token": raw, "role": inv.role, "expires_at": svc._iso(inv.expires_at)}
 
 
 @router.post("/invites/{token}/accept")
-def accept_invite(token: str, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def accept_invite(token: str, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     return svc.accept_invite(db, actor, token)
 
 
@@ -168,7 +173,7 @@ def upload(
     name: str | None = Form(default=None),
     note: str = Form(default=""),
     actor: svc.Actor = Depends(get_actor),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ):
     s = request.app.state.settings
     data = file.file.read(s.max_upload_bytes + 1)
@@ -185,7 +190,7 @@ def upload(
 
 
 @router.get("/projects/{project_id}/files/{artifact_id}/versions")
-def versions(project_id: str, artifact_id: str, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def versions(project_id: str, artifact_id: str, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     return {"versions": svc.list_versions(db, actor, project_id, artifact_id)}
 
 
@@ -196,7 +201,7 @@ def content(
     request: Request,
     version: int | None = Query(default=None),
     actor: svc.Actor = Depends(get_actor),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ):
     art, ver = svc.get_version(db, actor, project_id, artifact_id, version)
     data = request.app.state.storage.get(ver.storage_key)
@@ -217,7 +222,7 @@ def analysis(
     artifact_id: str,
     version: int | None = Query(default=None),
     actor: svc.Actor = Depends(get_actor),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ):
     art, ver = svc.get_version(db, actor, project_id, artifact_id, version)
     return {"name": art.name, "version": ver.version, "status": ver.analysis_status, "error": ver.analysis_error, "analysis": ver.analysis}
@@ -228,7 +233,7 @@ class EditingIn(BaseModel):
 
 
 @router.post("/projects/{project_id}/files/{artifact_id}/editing")
-def editing(project_id: str, artifact_id: str, body: EditingIn, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def editing(project_id: str, artifact_id: str, body: EditingIn, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     return svc.claim_editing(db, actor, project_id, artifact_id, release=body.release)
 
 
@@ -250,7 +255,7 @@ def add_log(
     response: Response,
     idempotency_key: str | None = Header(default=None),
     actor: svc.Actor = Depends(get_actor),
-    db: Session = Depends(get_db),
+    db: Session = DB,
 ):
     item = svc.add_log_item(db, actor, project_id, body.kind, body.text, body.reason, body.source, idempotency_key, body.accept_now)
     if item.get("replayed"):
@@ -259,7 +264,7 @@ def add_log(
 
 
 @router.get("/projects/{project_id}/log")
-def get_log(project_id: str, status: str | None = None, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def get_log(project_id: str, status: str | None = None, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     statuses = set(status.split(",")) if status else None
     return {"items": svc.list_log(db, actor, project_id, statuses)}
 
@@ -271,7 +276,7 @@ class ReviewIn(BaseModel):
 
 
 @router.post("/projects/{project_id}/log/{item_id}/review")
-def review(project_id: str, item_id: str, body: ReviewIn, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def review(project_id: str, item_id: str, body: ReviewIn, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     return svc.review_log_item(db, actor, project_id, item_id, body.action, body.expected_revision, body.reason)
 
 
@@ -279,10 +284,10 @@ def review(project_id: str, item_id: str, body: ReviewIn, actor: svc.Actor = Dep
 
 
 @router.get("/projects/{project_id}/context")
-def context(project_id: str, include_drafts: bool = False, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def context(project_id: str, include_drafts: bool = False, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     return svc.get_context(db, actor, project_id, include_drafts)
 
 
 @router.get("/projects/{project_id}/events")
-def events(project_id: str, after_seq: int = 0, limit: int = 100, actor: svc.Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def events(project_id: str, after_seq: int = 0, limit: int = 100, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     return svc.events_since(db, actor, project_id, after_seq, limit)
