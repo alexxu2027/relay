@@ -1,0 +1,19 @@
+id,priority,milestone,title,acceptance,status
+G0-01,P0,M0,Verify Claude personal connector,Live Pro read/write + revoke documented,Todo
+G0-02,P0,M0,Verify ChatGPT plan and distribution route,Plus/Pro/Business matrix and approval blockers documented,Todo
+G0-03,P0,M0,Select MCP OAuth implementation,Discovery PKCE audience revoke tests,Todo
+M1-01,P0,M1,Scaffold and CI,Reproducible local setup and CI green,Todo
+M1-02,P0,M1,Tenant auth and invites,Two-member and outsider tests pass,Todo
+M1-03,P0,M1,Manual finding and brief,Cross-user source-cited retrieval,Todo
+M2-01,P0,M2,Immutable upload and queue,Hash verification and idempotent retry,Todo
+M2-02,P0,M2,MCP tools,Read/draft with ACL and fallback,Todo
+M3-01,P0,M3,Revision and proposal state,Concurrent review returns conflict,Todo
+M3-02,P0,M3,Artifact diff,Synthetic model changes detected,Todo
+M3-03,P0,M3,Cross-document alerts,Labeled benchmark scorecard,Todo
+M4-01,P0,M4,Security and deletion,Isolation restore export deletion tested,Todo
+M4-02,P0,M4,Cost controls,Hard cap and defer behavior,Todo
+M4-03,P0,M4,Pilot onboarding,Five teams recruited and activation tracked,Todo
+M5-01,P1,M5,Browser capture prototype,"No raw egress, explicit preview",Todo
+M5-02,P1,M5,Capture value evaluation,Go/no-go against file-only baseline,Todo
+M6-01,P1,M6,Provider distribution,Required approval obtained or fallback positioning,Todo
+M6-02,P1,M6,Pricing tests,Repeat use and paid commitment measured,Todo

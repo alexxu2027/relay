@@ -1,0 +1,12 @@
+# Architecture decision records
+
+Each record states the decision, why it was made, and what would make us revisit it. Records 0001 to 0009 restate the proposals in `docs/spec/09_DECISIONS_RISKS_SOURCES.md` and are accepted as the baseline. Records from 0010 on are changes or additions made during implementation.
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-spec-baseline.md) | Spec baseline (records 001 to 009 of the planning package) | Accepted |
+| [0010](0010-standalone-file-storage.md) | Relay stores files itself; no third-party drive required | Accepted 2026-11-30 |
+| [0011](0011-milestone-1-reorder.md) | Milestone 1 rebuilt around the two-person workflow | Accepted 2026-11-30 |
+| [0012](0012-model-agnostic-core.md) | Model-agnostic core with a second-AI check | Accepted 2026-11-30 |
+| [0013](0013-connection-test-server.md) | Connection-test server: no login, secret URL, fake data | Accepted 2026-11-30 |
+| [0014](0014-public-repo.md) | Public repository; GTM document kept out | Accepted 2026-11-30 |
