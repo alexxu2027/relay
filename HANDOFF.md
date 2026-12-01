@@ -7,7 +7,9 @@ Read this first. Update it last. Applies to any person or AI working on this rep
 - **Milestone 1, step 1 (connection test): built, not yet run live.**
   - `experiments/connection-test/` holds an MCP server with synthetic data and five tools. It has 25 automated tests, all passing (`uv run pytest`): 15 domain tests and 7 HTTP tests (one parametrized test runs 4 cases).
   - `docs/connection-test-checklist.md` is the live test script for the two pilot users.
-  - `scripts/start-live-test.ps1` starts a temporary tunnel plus the server. It has **not been run yet**, because cloudflared was still installing.
+  - `scripts/start-live-test.ps1` starts a temporary tunnel plus the server. A dry run on 2026-12-01 passed through the public tunnel using `scripts/smoke_client.py`: tools listed, read, write, write visible, wrong URL refused with 404. Shutdown was verified too: the tunnel was closed, the URL was dead and the port was free.
+  - CI runs the test suite on GitHub on every push. The first run passed.
+  - **No real AI app has connected yet.** That is the live test.
 - Steps 2 to 5 not started. Plan: `docs/milestone-1-plan.md`.
 
 ## Decisions made

@@ -27,5 +27,6 @@ The tests use a standard MCP client in place of a real AI app. Passing them prov
 
 1. Install cloudflared once: `winget install --id Cloudflare.cloudflared -e`
 2. Run `.\scripts\start-live-test.ps1`. It prints a connector URL. The URL changes every session, and closing the window shuts everything down.
-3. Each tester adds that URL as a custom connector in their AI app, then follows `docs/connection-test-checklist.md` in the repo root `docs` folder.
-4. Tool calls are counted in `var/calls.jsonl` (tool name, time, success; no contents).
+3. Optional check before testers join: `uv run python scripts/smoke_client.py <url>` should end with `SMOKE TEST PASSED`.
+4. Each tester adds that URL as a custom connector in their AI app, then follows `docs/connection-test-checklist.md` in the repo root `docs` folder.
+5. Tool calls are counted in `var/calls.jsonl` (tool name, time, success; no contents).
