@@ -29,7 +29,12 @@ Read this first. Update it last. Applies to any person or AI working on this rep
   - 11 tests use a real MCP client against a running server. They cover the key milestone check (Alice's AI sees Bob's model change and the stale deck numbers), read-only tokens, foreign projects, revocation taking effect immediately, and idempotent drafts.
   - Not yet verified live with Claude (ISSUES U6).
 - Fixed along the way: added `app.state.transaction()`. Code outside FastAPI dependencies must use it; returning out of a `for db in db_scope()` loop skips the commit.
-- C5 to C7 not started.
+- **C5 folder helper: done.** `apps/sync` (`relay-sync`) does two-way folder sync and never overwrites.
+  - Conflict copies are kept and nothing uploads until the conflict is resolved. An upload race becomes a conflict.
+  - Files open in Office are not replaced; the helper waits and says so.
+  - Editing warnings and change-check summaries are shown.
+  - 12 tests with two simulated people and folders against a running server; 93 tests in total.
+- C6 (OAuth) and C7 (hosting recommendation) not started.
 - Dev machine: PostgreSQL 17 runs as a Windows service on 127.0.0.1:5432. The superuser password is in the repo's ignored `.env`.
 
 ## Decisions made

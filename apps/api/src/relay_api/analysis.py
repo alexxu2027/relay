@@ -154,7 +154,7 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
                     stale_all.append((sheet, cur, found))
             n = sum(len(f) for _, _, f in stale_all)
             ver.analysis = {
-                "summary": f"Checked against {', '.join(checked) or 'no model changes yet'}: {n} old number(s) found",
+                "summary": (f"Checked against {', '.join(checked)}: {n} old number(s) found" if checked else None),
                 "checked_against": checked,
                 "stale_references": [asdict(s) for _, _, f in stale_all for s in f],
             }

@@ -32,7 +32,8 @@ uv run relay-api                                   # app at http://127.0.0.1:800
 | Part | Path |
 |---|---|
 | Change tracker (`relay-diff`) | `packages/artifacts` |
-| App core: API, login, web pages | `apps/api` |
+| App core: API, login, web pages, MCP connector at `/mcp` | `apps/api` |
+| Folder helper (`relay-sync`) | `apps/sync` (see its README) |
 | Connection-test server | `experiments/connection-test` (see its README) |
 
 ## Rules for this repo
