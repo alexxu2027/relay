@@ -11,13 +11,25 @@ permissions:
 jobs:
   workspace:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: relay
+          POSTGRES_PASSWORD: relay-ci-only
+          POSTGRES_DB: relay_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U relay" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      RELAY_TEST_DATABASE_URL: postgresql+psycopg://relay:relay-ci-only@127.0.0.1:5432/relay_test
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-packages
-      - run: uv run pytest packages -q
+      - run: uv run pytest packages apps -q
 
   connection-test:
     runs-on: ubuntu-latest

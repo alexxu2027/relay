@@ -1,0 +1,47 @@
+"""Settings from environment variables (and the repo's .env during local development)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+def _load_dotenv() -> None:
+    env = REPO_ROOT / ".env"
+    if not env.exists():
+        return
+    for line in env.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip())
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str
+    storage_dir: Path
+    base_url: str
+    cookie_secure: bool
+    max_upload_bytes: int
+    session_days: int
+    access_token_days: int
+    invite_hours: int
+
+
+def load_settings() -> Settings:
+    _load_dotenv()
+    return Settings(
+        database_url=os.environ.get("RELAY_DATABASE_URL", "postgresql+psycopg://relay:relay@127.0.0.1:5432/relay"),
+        storage_dir=Path(os.environ.get("RELAY_STORAGE_DIR", str(REPO_ROOT / "var" / "storage"))),
+        base_url=os.environ.get("RELAY_BASE_URL", "http://127.0.0.1:8000").rstrip("/"),
+        cookie_secure=os.environ.get("RELAY_COOKIE_SECURE", "false").lower() == "true",
+        max_upload_bytes=int(os.environ.get("RELAY_MAX_UPLOAD_MB", "20")) * 1024 * 1024,
+        session_days=int(os.environ.get("RELAY_SESSION_DAYS", "14")),
+        access_token_days=int(os.environ.get("RELAY_ACCESS_TOKEN_DAYS", "30")),
+        invite_hours=int(os.environ.get("RELAY_INVITE_HOURS", "72")),
+    )

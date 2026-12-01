@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Relay{% endblock %}</title>
+<style>
+  :root { --bg:#fff; --fg:#1a1a1a; --muted:#666; --line:#ddd; --accent:#1f4e79; --ok:#2e7d32; --warn:#b26a00; --bad:#b3261e; --soft:#f5f7fa; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16181b; --fg:#e8e8e8; --muted:#9aa0a6; --line:#33373c; --accent:#8ab4f8; --ok:#81c995; --warn:#fdd663; --bad:#f28b82; --soft:#1f2226; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { border-bottom:1px solid var(--line); padding:10px 16px; display:flex; gap:12px; align-items:center; justify-content:space-between; }
+  header a.brand { font-weight:700; color:var(--fg); text-decoration:none; }
+  main { max-width:1000px; margin:0 auto; padding:16px; }
+  a { color:var(--accent); }
+  h1 { font-size:1.5rem; margin:.2em 0 .6em; } h2 { font-size:1.15rem; margin:1.6em 0 .5em; border-bottom:1px solid var(--line); padding-bottom:4px; }
+  table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .scroll { overflow-x:auto; }
+  input[type=text], input[type=email], input[type=password], select, textarea { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit; }
+  textarea { min-height:70px; }
+  button, .btn { padding:6px 12px; border:1px solid var(--accent); background:var(--accent); color:var(--bg); border-radius:6px; font:inherit; cursor:pointer; }
+  button.secondary { background:transparent; color:var(--accent); }
+  form.inline { display:inline; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:end; } .row > * { flex:1 1 180px; }
+  .muted { color:var(--muted); font-size:.9em; }
+  .flash { padding:8px 12px; border-radius:6px; margin-bottom:12px; background:var(--soft); border-left:4px solid var(--ok); }
+  .flash.err { border-left-color:var(--bad); }
+  .tag { display:inline-block; font-size:.78em; padding:1px 7px; border-radius:10px; border:1px solid var(--line); }
+  .tag.draft { color:var(--warn); border-color:var(--warn); } .tag.accepted { color:var(--ok); border-color:var(--ok); }
+  .tag.rejected, .tag.resolved { color:var(--muted); } .tag.open { color:var(--bad); border-color:var(--bad); }
+  .card { border:1px solid var(--line); border-radius:8px; padding:12px; margin:10px 0; background:var(--soft); }
+  code, pre { font-family: ui-monospace, Consolas, monospace; font-size:.9em; } pre { white-space:pre-wrap; word-break:break-word; }
+  .secret { word-break:break-all; background:var(--soft); padding:8px; border-radius:6px; border:1px dashed var(--warn); }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Relay</a>
+  {% if user %}
+  <span class="muted">{{ user.display_name }}
+    <form class="inline" method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">Log out</button></form>
+  </span>
+  {% endif %}
+</header>
+<main>
+  {% if msg %}<div class="flash">{{ msg }}</div>{% endif %}
+  {% if err %}<div class="flash err">{{ err }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

@@ -17,16 +17,23 @@ Relay is a working name. It is a shared project layer for people who each use th
 
 ## Development setup (Windows)
 
-Tools: Git, Python 3.12, [uv](https://docs.astral.sh/uv/), Node.js LTS and pnpm (later steps), PostgreSQL (from step 2), cloudflared (live connector tests only).
+Tools: Git, Python 3.12, [uv](https://docs.astral.sh/uv/), PostgreSQL 17, and cloudflared (live connector tests only).
 
 ```powershell
 winget install --id astral-sh.uv -e
-cd experiments/connection-test
-uv sync
-uv run pytest
+winget install --id PostgreSQL.PostgreSQL.17 -e    # put POSTGRES_SUPERUSER_PASSWORD=<the password you chose> in .env
+.\scripts\dev-db-setup.ps1                         # creates the relay and relay_test databases, writes URLs to .env
+uv sync --all-packages
+uv run alembic -c apps/api/alembic.ini upgrade head
+uv run pytest packages apps                        # all tests
+uv run relay-api                                   # app at http://127.0.0.1:8000 (API docs at /v1/docs)
 ```
 
-See `experiments/connection-test/README.md` for running the test server and the live test checklist.
+| Part | Path |
+|---|---|
+| Change tracker (`relay-diff`) | `packages/artifacts` |
+| App core: API, login, web pages | `apps/api` |
+| Connection-test server | `experiments/connection-test` (see its README) |
 
 ## Rules for this repo
 

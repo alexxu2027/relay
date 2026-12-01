@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+import logging
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy.engine import Engine
+
+from . import services as svc
+from .api import router as api_router
+from .config import Settings, load_settings
+from .db import make_engine, make_sessionmaker, session_scope
+from .errors import AppError
+from .storage import LocalStorage
+
+log = logging.getLogger("relay")
+
+
+def _envelope(status: int, code: str, message: str, request: Request, details: dict | None = None) -> JSONResponse:
+    return JSONResponse(
+        status_code=status,
+        content={"code": code, "message": message, "request_id": request.state.request_id, "details": details or {}},
+    )
+
+
+def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
+    settings = settings or load_settings()
+    engine = engine or make_engine(settings.database_url)
+    factory = make_sessionmaker(engine)
+
+    app = FastAPI(title="Relay", version="0.1.0", docs_url="/v1/docs", openapi_url="/v1/openapi.json")
+    app.state.settings = settings
+    app.state.engine = engine
+    app.state.session_factory = factory
+    app.state.db_scope = lambda: session_scope(factory)
+    app.state.storage = LocalStorage(settings.storage_dir)
+
+    @app.middleware("http")
+    async def request_id(request: Request, call_next):
+        request.state.request_id = uuid.uuid4().hex[:16]
+        response = await call_next(request)
+        response.headers["X-Request-Id"] = request.state.request_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.exception_handler(AppError)
+    async def app_error(request: Request, exc: AppError):
+        if exc.status >= 500:
+            log.error("request %s failed: %s", request.state.request_id, exc.code)
+        return _envelope(exc.status, exc.code, exc.message, request, exc.details)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        fields = [".".join(str(p) for p in e.get("loc", [])) for e in exc.errors()]
+        return _envelope(422, "invalid", "Request is not valid.", request, {"fields": fields})
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok"}
+
+    @app.get("/ready")
+    def ready():
+        for db in app.state.db_scope():
+            svc.health(db)
+        return {"status": "ready"}
+
+    app.include_router(api_router)
+
+    from .web import router as web_router  # noqa: E402  (imports templates)
+
+    app.include_router(web_router)
+
+    try:
+        from .analysis import after_upload  # C3 hook, optional
+
+        app.state.after_upload = after_upload
+    except ImportError:
+        app.state.after_upload = None
+    return app
+
+
+def run() -> None:
+    import os
+
+    import uvicorn
+
+    port = int(os.environ.get("RELAY_API_PORT", "8000"))
+    uvicorn.run(create_app(), host="127.0.0.1", port=port)

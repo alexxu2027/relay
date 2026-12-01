@@ -12,7 +12,14 @@ Read this first. Update it last. Applies to any person or AI working on this rep
   - **No real AI app has connected yet.** That is the live test.
 - **Build plan for the remaining no-human-testing work:** `docs/build-plan-m1.md` (chunks C0 to C7).
 - **C1 change tracker: done.** `packages/artifacts`. It has 24 tests passing on generated synthetic files. On the synthetic Sphere set it finds exactly the 5 definite stale references, sends 2 ambiguous ones to review, and raises no false alarms. CLI: `uv run relay-diff`.
-- C2 to C7 not started.
+- **C2 app core: done.** `apps/api`: FastAPI, PostgreSQL and Alembic, with 40 tests passing against a real database.
+  - Login and accounts: simple email/password login, sessions, and project-scoped access tokens (read-only unless writes are allowed; revocable).
+  - Collaboration: projects, single-use expiring invite links, owner/editor/viewer roles.
+  - Files: immutable file versions with stale-upload conflicts, plus editing claims.
+  - Project log: drafts, accept/reject with conflict detection, idempotent writes, an event feed, and a context brief with receipts.
+  - Web pages: sign up, projects, project page and invite page.
+  - Tests cover: outsiders and fake IDs get identical 404s; viewers and tokens can't do what they shouldn't; revoked tokens stop at once; concurrent reviews produce one success and one 409; no foreign content leaks; CSRF; HTML escaping; open-redirect blocking.
+- C3 to C7 not started.
 - Dev machine: PostgreSQL 17 runs as a Windows service on 127.0.0.1:5432. The superuser password is in the repo's ignored `.env`.
 
 ## Decisions made

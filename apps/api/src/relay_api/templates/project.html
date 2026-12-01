@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}{{ state.name }} - Relay{% endblock %}
+{% block content %}
+<h1>{{ state.name }}</h1>
+<p class="muted">Revision {{ state.revision }} · you are {{ state.your_role }} ·
+  members: {% for m in state.members %}{{ m.name }} ({{ m.role }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
+
+{% if new_token %}
+<div class="card"><strong>New access token. Copy it now; it won't be shown again.</strong>
+  <div class="secret"><code id="newtok">{{ new_token }}</code></div>
+  <p class="muted">Use it as <code>Authorization: Bearer &lt;token&gt;</code> in your AI connector or the folder helper.</p></div>
+{% endif %}
+{% if new_invite %}
+<div class="card"><strong>Invite link (single use, expires in {{ invite_hours }} hours):</strong>
+  <div class="secret"><code>{{ new_invite }}</code></div></div>
+{% endif %}
+
+<h2>Files</h2>
+{% if state.files %}
+<div class="scroll"><table>
+  <tr><th>File</th><th>Version</th><th>Last upload</th><th>Editing</th><th></th></tr>
+  {% for f in state.files %}
+  <tr>
+    <td><a href="/p/{{ state.project_id }}/files/{{ f.artifact_id }}/download">{{ f.name }}</a>
+      {% if f.analysis_status == "failed" %}<br><span class="muted">Could not read this file's contents.</span>{% endif %}</td>
+    <td>v{{ f.version }}</td>
+    <td>{{ f.uploaded_by }}<br><span class="muted">{{ f.uploaded_at }} via {{ f.uploaded_via }}</span>{% if f.note %}<br><span class="muted">"{{ f.note }}"</span>{% endif %}</td>
+    <td>{% if f.editing %}<span class="tag draft">{{ f.editing.by }}</span>{% else %}<span class="muted">nobody</span>{% endif %}</td>
+    <td>{% if can_write %}
+      <form method="post" action="/p/{{ state.project_id }}/files" enctype="multipart/form-data">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ f.version }}">
+        <input type="file" name="file" required> <input type="text" name="note" placeholder="What changed? (optional)" maxlength="500">
+        <button type="submit">Upload new version</button>
+      </form>
+      <form class="inline" method="post" action="/p/{{ state.project_id }}/editing/{{ f.artifact_id }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if f.editing and f.editing.by == user.display_name %}<input type="hidden" name="release" value="true"><button class="secondary" type="submit">I'm done editing</button>
+        {% elif not f.editing %}<button class="secondary" type="submit">I'm editing this</button>{% endif %}
+      </form>
+    {% endif %}</td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% else %}<p class="muted">No files yet.</p>{% endif %}
+{% if can_write %}
+<form method="post" action="/p/{{ state.project_id }}/files" enctype="multipart/form-data" class="row">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="0">
+  <label>Add a new file<br><input type="file" name="file" required></label>
+  <label>Note<br><input type="text" name="note" maxlength="500"></label>
+  <div style="flex:0 0 auto"><button type="submit">Upload</button></div>
+</form>
+{% endif %}
+
+<h2>Project log</h2>
+{% set drafts = items | selectattr("status", "equalto", "draft") | list %}
+{% if drafts %}
+<h3>Waiting for review ({{ drafts|length }})</h3>
+{% for it in drafts %}
+<div class="card">
+  <span class="tag draft">draft</span> <strong>#{{ it.number }}</strong> {{ it.kind }} by {{ it.author }} via {{ it.via }}
+  <p>{{ it.text }}</p>{% if it.reason %}<p class="muted">Reason: {{ it.reason }}</p>{% endif %}
+  {% if can_write %}
+  <form method="post" action="/p/{{ state.project_id }}/log/{{ it.id }}/review" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_revision" value="{{ it.item_revision }}">
+    <input type="text" name="reason" placeholder="Why (optional)">
+    <div style="flex:0 0 auto"><button name="action" value="accept" type="submit">Accept</button>
+    <button class="secondary" name="action" value="reject" type="submit">Reject</button></div>
+  </form>
+  {% endif %}
+</div>
+{% endfor %}
+{% endif %}
+
+<div class="scroll"><table>
+  <tr><th>#</th><th>Item</th><th>Status</th><th>By</th></tr>
+  {% for it in items if it.status != "draft" %}
+  <tr>
+    <td>{{ it.number }}</td>
+    <td><strong>{{ it.kind | replace("_", " ") }}:</strong> {{ it.text }}{% if it.reason %}<br><span class="muted">Reason: {{ it.reason }}</span>{% endif %}
+      {% if it.review_reason %}<br><span class="muted">Review: {{ it.review_reason }}</span>{% endif %}</td>
+    <td><span class="tag {{ it.status }}">{{ it.status }}</span>
+      {% if can_write and it.status == "open" %}
+      <form method="post" action="/p/{{ state.project_id }}/log/{{ it.id }}/review"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="expected_revision" value="{{ it.item_revision }}"><button class="secondary" name="action" value="resolve" type="submit">Resolve</button></form>
+      {% endif %}</td>
+    <td>{{ it.author }}<br><span class="muted">r{{ it.project_revision }}</span></td>
+  </tr>
+  {% else %}<tr><td colspan="4" class="muted">Nothing accepted or open yet.</td></tr>
+  {% endfor %}
+</table></div>
+
+{% if can_write %}
+<form method="post" action="/p/{{ state.project_id }}/log" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="row">
+    <label>Type<br><select name="kind"><option value="finding">Finding</option><option value="decision">Decision</option><option value="open_item">Open item</option></select></label>
+    <label style="flex:0 0 auto"><input type="checkbox" name="accept_now" value="true"> Record as accepted</label>
+  </div>
+  <p><label>What<br><textarea name="text" required maxlength="5000"></textarea></label></p>
+  <p><label>Why<br><input type="text" name="reason" maxlength="5000"></label></p>
+  <button type="submit">Add to log</button>
+</form>
+{% endif %}
+
+<h2>Context brief</h2>
+<p class="muted">Paste this into any AI that isn't connected. Drafts are left out.
+{% for r in receipts %}<br>Last retrieved by {{ r.who }} via {{ r.via }}: {{ r.at }} (revision {{ r.revision }}){% endfor %}</p>
+<textarea id="brief" readonly style="min-height:220px">{{ brief }}</textarea>
+<p><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('brief').value).then(()=>{this.textContent='Copied'})">Copy brief</button></p>
+
+<h2>Recent changes</h2>
+<div class="scroll"><table>
+  {% for e in events %}<tr><td>r{{ e.seq }}</td><td>{{ e.summary }}</td><td class="muted">{{ e.at }} · {{ e.via }}</td></tr>{% endfor %}
+</table></div>
+
+<h2>Connections</h2>
+<p class="muted">Access tokens let your AI connector or the folder helper reach this project only. Read-only unless you allow writes. AI writes always arrive as drafts for a person to review.</p>
+{% if tokens %}
+<div class="scroll"><table>
+  <tr><th>Name</th><th>Access</th><th>Last used</th><th>Expires</th><th></th></tr>
+  {% for t in tokens %}
+  <tr><td>{{ t.name }}</td><td>{{ "read and write" if t.can_write else "read only" }}</td><td>{{ t.last_used_at or "never" }}</td><td>{{ t.expires_at }}</td>
+    <td>{% if t.revoked %}<span class="muted">revoked</span>{% else %}
+      <form method="post" action="/p/{{ state.project_id }}/tokens/{{ t.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">Revoke</button></form>{% endif %}</td></tr>
+  {% endfor %}
+</table></div>
+{% endif %}
+<form method="post" action="/p/{{ state.project_id }}/tokens" class="row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Token name<br><input type="text" name="name" value="Claude connector" maxlength="100"></label>
+  {% if can_write %}<label style="flex:0 0 auto"><input type="checkbox" name="can_write" value="true"> Allow writes</label>{% endif %}
+  <div style="flex:0 0 auto"><button type="submit">Create token</button></div>
+</form>
+
+{% if is_owner %}
+<h2>Invite someone</h2>
+<form method="post" action="/p/{{ state.project_id }}/invite" class="row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Role<br><select name="role"><option value="editor">Editor (can upload and write)</option><option value="viewer">Viewer (read only)</option></select></label>
+  <div style="flex:0 0 auto"><button type="submit">Create invite link</button></div>
+</form>
+{% endif %}
+{% endblock %}
