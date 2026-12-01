@@ -45,6 +45,8 @@ Read this first. Update it last. Applies to any person or AI working on this rep
   - Later: an always-on VM with Neon and R2, which needs an S3 storage backend first.
   - Awaiting the owner's decision (ISSUES D2).
 
+- **Fixed after C6:** API responses used to be sent before the database commit, so a collaborator reading immediately could miss a write. CI on Linux caught it. All routes now use `Depends(get_db, scope="function")`, with a regression test. 105 tests pass and CI is green.
+
 ## Next (needs people)
 
 1. Owner decides hosting (D2). If option A: set up the tunnel, `RELAY_BASE_URL`, and `RELAY_COOKIE_SECURE=true`.
