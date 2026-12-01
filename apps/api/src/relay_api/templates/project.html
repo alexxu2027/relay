@@ -22,7 +22,8 @@
   {% for f in state.files %}
   <tr>
     <td><a href="/p/{{ state.project_id }}/files/{{ f.artifact_id }}/download">{{ f.name }}</a>
-      {% if f.analysis_status == "failed" %}<br><span class="muted">Could not read this file's contents.</span>{% endif %}</td>
+      {% if f.analysis_status == "failed" %}<br><span class="muted">Could not read this file's contents.</span>{% endif %}
+      {% if f.analysis_summary %}<br><span class="muted">{{ f.analysis_summary }}</span>{% endif %}</td>
     <td>v{{ f.version }}</td>
     <td>{{ f.uploaded_by }}<br><span class="muted">{{ f.uploaded_at }} via {{ f.uploaded_via }}</span>{% if f.note %}<br><span class="muted">"{{ f.note }}"</span>{% endif %}</td>
     <td>{% if f.editing %}<span class="tag draft">{{ f.editing.by }}</span>{% else %}<span class="muted">nobody</span>{% endif %}</td>

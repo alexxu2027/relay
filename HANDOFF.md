@@ -19,7 +19,11 @@ Read this first. Update it last. Applies to any person or AI working on this rep
   - Project log: drafts, accept/reject with conflict detection, idempotent writes, an event feed, and a context brief with receipts.
   - Web pages: sign up, projects, project page and invite page.
   - Tests cover: outsiders and fake IDs get identical 404s; viewers and tokens can't do what they shouldn't; revoked tokens stop at once; concurrent reviews produce one success and one 409; no foreign content leaks; CSRF; HTML escaping; open-redirect blocking.
-- C3 to C7 not started.
+- **C3 upload-time change checks: done.** `apps/api/src/relay_api/analysis.py`.
+  - Uploading a new model version compares it with the previous one, checks the current deck and write-up, stores the result on the version, and opens one log item listing every stale place. Uploading a document checks it against the latest model change.
+  - An unreadable file still uploads; its analysis is marked failed.
+  - 70 tests in total pass locally, and CI passes with PostgreSQL.
+- C4 to C7 not started.
 - Dev machine: PostgreSQL 17 runs as a Windows service on 127.0.0.1:5432. The superuser password is in the repo's ignored `.env`.
 
 ## Decisions made

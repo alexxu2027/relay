@@ -443,6 +443,7 @@ def _version_dict(db: Session, art: Artifact, ver: ArtifactVersion) -> dict:
         "uploaded_at": _iso(ver.created_at),
         "note": ver.note,
         "analysis_status": ver.analysis_status,
+        "analysis_summary": (ver.analysis or {}).get("summary"),
     }
 
 

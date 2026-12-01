@@ -73,12 +73,9 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     app.include_router(web_router)
 
-    try:
-        from .analysis import after_upload  # C3 hook, optional
+    from .analysis import run_after_upload
 
-        app.state.after_upload = after_upload
-    except ImportError:
-        app.state.after_upload = None
+    app.state.after_upload = run_after_upload(app.state.storage)
     return app
 
 

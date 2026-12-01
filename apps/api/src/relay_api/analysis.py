@@ -1,0 +1,186 @@
+"""Upload-time change checks (C3), using the deterministic change tracker.
+
+- New spreadsheet version: compare with the previous version, then look for the old values
+  in the current version of every document in the project. Store the result on the version
+  and open one log item listing the stale places.
+- New document version: check it against the latest change of each spreadsheet and open an
+  item if it still quotes superseded numbers.
+
+Never raises: a file that can't be read is marked failed and the upload still succeeds.
+Open items are created with via="system" and status "open"; people resolve them.
+"""
+
+from __future__ import annotations
+
+import logging
+import tempfile
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from relay_artifacts import diff_workbooks, extract_document, extract_workbook, find_stale_references
+
+from . import services as svc
+from .models import Artifact, ArtifactVersion, LogItem, LogItemHistory, Project
+
+log = logging.getLogger("relay.analysis")
+
+SHEET_EXT = {".xlsx", ".xlsm"}
+DOC_EXT = {".pptx", ".docx", ".md", ".txt"}
+MAX_LISTED = 12
+MAX_STORED_CHANGES = 500
+
+
+def _ext(name: str) -> str:
+    return Path(name).suffix.lower()
+
+
+def _materialize(storage, ver: ArtifactVersion, name: str, tmp: Path) -> Path:
+    """Parsers need a real file with the right extension. Copies into a private temp dir."""
+    p = tmp / f"{ver.id}{_ext(name)}"
+    p.write_bytes(storage.get(ver.storage_key))
+    return p
+
+
+def _version(db: Session, art: Artifact, number: int) -> ArtifactVersion | None:
+    return db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == number))
+
+
+def _short(locator: str) -> str:
+    return locator.split(", ")[0] if locator.startswith("slide ") else locator
+
+
+def _describe(stale: list, source_name: str) -> str:
+    definite = [s for s in stale if s.confidence == "definite"]
+    review = [s for s in stale if s.confidence == "review"]
+    parts = [f"{s.document} {_short(s.locator)} still says {s.matched_text} (now {s.suggested})" for s in definite[:MAX_LISTED]]
+    text = f"Old numbers from {source_name} still appear: " + "; ".join(parts) if parts else f"Possible old numbers from {source_name}"
+    if len(definite) > MAX_LISTED:
+        text += f"; and {len(definite) - MAX_LISTED} more"
+    if review:
+        r = "; ".join(f"{s.document} {_short(s.locator)} {s.matched_text}" for s in review[:MAX_LISTED])
+        text += f". Needs a person to check: {r}"
+    return text + "."
+
+
+def _open_item(db: Session, project: Project, actor: svc.Actor, text: str, reason: str, source: dict) -> None:
+    number = (db.scalar(select(LogItem.number).where(LogItem.project_id == project.id).order_by(LogItem.number.desc()).limit(1)) or 0) + 1
+    sys_actor = svc.Actor(user=actor.user, via="system", token=actor.token)
+    item = LogItem(
+        project_id=project.id, number=number, kind="open_item", status="open", text=text[:5000], reason=reason[:5000],
+        author_id=actor.user.id, via="system", source=source, item_revision=1, project_revision=project.revision + 1,
+    )
+    db.add(item)
+    db.flush()
+    rev = svc._bump(db, project, sys_actor, "open_item.created", "log_item", item.id, f"#{number} stale numbers found")
+    item.project_revision = rev
+    db.add(LogItemHistory(project_id=project.id, item_id=item.id, item_revision=1, status="open", text=item.text, changed_by=actor.user.id, note="created by change check"))
+
+
+def _current_documents(db: Session, project: Project, storage, tmp: Path, exclude: Any = None) -> list:
+    blocks, names = [], []
+    for art in db.scalars(select(Artifact).where(Artifact.project_id == project.id)).all():
+        if _ext(art.name) not in DOC_EXT or art.id == exclude:
+            continue
+        ver = _version(db, art, art.current_version)
+        if ver is None:
+            continue
+        try:
+            for b in extract_document(_materialize(storage, ver, art.name, tmp)):
+                blocks.append(type(b)(document=art.name, locator=b.locator, text=b.text))
+            names.append(f"{art.name} v{ver.version}")
+        except Exception as exc:  # unreadable document: skip it, note it
+            log.warning("could not read %s v%s: %s", art.name, ver.version, type(exc).__name__)
+    return blocks, names
+
+
+def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artifact, ver: ArtifactVersion) -> None:
+    ext = _ext(art.name)
+    if ext not in SHEET_EXT | DOC_EXT:
+        ver.analysis_status = "skipped"
+        return
+    with tempfile.TemporaryDirectory(prefix="relay-") as d:
+        tmp = Path(d)
+        if ext in SHEET_EXT:
+            prev = _version(db, art, ver.version - 1)
+            if prev is None:
+                ver.analysis_status, ver.analysis = "done", {"summary": "First version; nothing to compare yet."}
+                return
+            old = extract_workbook(_materialize(storage, prev, art.name, tmp))
+            new = extract_workbook(_materialize(storage, ver, art.name, tmp))
+            changes = diff_workbooks(old, new)
+            blocks, doc_names = _current_documents(db, project, storage, tmp)
+            stale = find_stale_references(changes, new, blocks)
+            unrecalc = [c for c in changes if c.kind == "possibly_stale" or "cache_missing" in c.flags]
+            summary = f"v{ver.version} vs v{prev.version}: {len(changes)} cell change(s); {len(stale)} place(s) in documents still quote old numbers"
+            if unrecalc:
+                summary += f"; {len(unrecalc)} formula result(s) may not be recalculated"
+            ver.analysis = {
+                "summary": summary,
+                "compared_to_version": prev.version,
+                "documents_checked": doc_names,
+                "changes": [asdict(c) for c in changes[:MAX_STORED_CHANGES]],
+                "changes_truncated": len(changes) > MAX_STORED_CHANGES,
+                "stale_references": [asdict(s) for s in stale],
+                "warnings": old.warnings + new.warnings,
+            }
+            ver.analysis_status = "done"
+            if stale:
+                _open_item(
+                    db, project, actor, _describe(stale, f"{art.name} v{ver.version}"),
+                    f"Found automatically when {actor.user.display_name} uploaded {art.name} v{ver.version}.",
+                    {"artifact_id": str(art.id), "version": ver.version, "check": "stale_references"},
+                )
+        else:
+            # A document: compare it with the latest change of every spreadsheet in the project.
+            stale_all, checked = [], []
+            blocks = [type(b)(document=art.name, locator=b.locator, text=b.text) for b in extract_document(_materialize(storage, ver, art.name, tmp))]
+            for sheet in db.scalars(select(Artifact).where(Artifact.project_id == project.id)).all():
+                if _ext(sheet.name) not in SHEET_EXT or sheet.current_version < 2:
+                    continue
+                cur, prev = _version(db, sheet, sheet.current_version), _version(db, sheet, sheet.current_version - 1)
+                try:
+                    new = extract_workbook(_materialize(storage, cur, sheet.name, tmp))
+                    old = extract_workbook(_materialize(storage, prev, sheet.name, tmp))
+                except Exception as exc:
+                    log.warning("could not read %s: %s", sheet.name, type(exc).__name__)
+                    continue
+                found = find_stale_references(diff_workbooks(old, new), new, blocks)
+                checked.append(f"{sheet.name} v{prev.version}->v{cur.version}")
+                if found:
+                    stale_all.append((sheet, cur, found))
+            n = sum(len(f) for _, _, f in stale_all)
+            ver.analysis = {
+                "summary": f"Checked against {', '.join(checked) or 'no model changes yet'}: {n} old number(s) found",
+                "checked_against": checked,
+                "stale_references": [asdict(s) for _, _, f in stale_all for s in f],
+            }
+            ver.analysis_status = "done"
+            for sheet, cur, found in stale_all:
+                _open_item(
+                    db, project, actor, _describe(found, f"{sheet.name} v{cur.version}"),
+                    f"Found automatically when {actor.user.display_name} uploaded {art.name} v{ver.version}.",
+                    {"artifact_id": str(art.id), "version": ver.version, "check": "stale_references", "model_artifact_id": str(sheet.id)},
+                )
+
+
+def run_after_upload(storage):
+    """Builds the hook the API and web upload handlers call, in the same transaction."""
+    def hook(db: Session, actor: svc.Actor, project_id: Any, result: dict) -> dict:
+        project = db.get(Project, svc._uuid(project_id, "project"))
+        art = db.get(Artifact, svc._uuid(result["artifact_id"], "file"))
+        ver = _version(db, art, result["version"])
+        try:
+            with db.begin_nested():
+                analyze(db, storage, actor, project, art, ver)
+        except Exception as exc:
+            ver.analysis_status = "failed"
+            ver.analysis_error = f"{type(exc).__name__}: could not read this file's contents."
+            log.warning("analysis failed for %s v%s: %s", art.name, ver.version, type(exc).__name__)
+        db.flush()
+        return result | {"analysis_status": ver.analysis_status, "analysis_summary": (ver.analysis or {}).get("summary")}
+
+    return hook

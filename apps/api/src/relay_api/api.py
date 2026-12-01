@@ -211,6 +211,18 @@ def content(
     )
 
 
+@router.get("/projects/{project_id}/files/{artifact_id}/analysis")
+def analysis(
+    project_id: str,
+    artifact_id: str,
+    version: int | None = Query(default=None),
+    actor: svc.Actor = Depends(get_actor),
+    db: Session = Depends(get_db),
+):
+    art, ver = svc.get_version(db, actor, project_id, artifact_id, version)
+    return {"name": art.name, "version": ver.version, "status": ver.analysis_status, "error": ver.analysis_error, "analysis": ver.analysis}
+
+
 class EditingIn(BaseModel):
     release: bool = False
 
