@@ -11,7 +11,7 @@ from sqlalchemy.engine import Engine
 from . import services as svc
 from .api import router as api_router
 from .config import Settings, load_settings
-from .db import make_engine, make_sessionmaker, session_scope
+from .db import make_engine, make_sessionmaker, session_scope, transaction
 from .errors import AppError
 from .storage import LocalStorage
 
@@ -35,6 +35,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.state.engine = engine
     app.state.session_factory = factory
     app.state.db_scope = lambda: session_scope(factory)
+    app.state.transaction = lambda: transaction(factory)
     app.state.storage = LocalStorage(settings.storage_dir)
 
     @app.middleware("http")
@@ -63,7 +64,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     @app.get("/ready")
     def ready():
-        for db in app.state.db_scope():
+        with app.state.transaction() as db:
             svc.health(db)
         return {"status": "ready"}
 
@@ -76,6 +77,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     from .analysis import run_after_upload
 
     app.state.after_upload = run_after_upload(app.state.storage)
+
+    from .mcp_server import attach
+
+    attach(app)  # mounted last so it only receives /mcp and OAuth metadata paths
     return app
 
 

@@ -12,6 +12,7 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 - **U2. Tool use without prompting.** Unknown how often a chat AI calls Relay without being told to. Measured in checklist Part B, prompt 8.
 - **U3. Origin and Host headers from AI hosts.** The test server rejects unknown Host headers and unknown Origin headers (DNS-rebinding protection). If a host sends an Origin other than `https://claude.ai` or `https://chatgpt.com`, connection may fail. If so, record the header and adjust `allowed_origins`.
 - **U4. OAuth compatibility (spec G0-03).** The test server has no login (ADR 0013). The real connector needs OAuth, and which implementation works with each host is still untested.
+- **U6. Real connector with a header token (C4).** The app's `/mcp` connector accepts project-scoped access tokens as `Authorization: Bearer`. It is tested with the MCP SDK client. Claude's "No sign in" plus request-header option is documented but not yet tried live. Next live session: run the real app through the tunnel and add the connector with the header.
 - **U5. Second AI.** Whether any free-plan non-Claude assistant accepts a custom MCP connector. Checklist Part D.
 
 ## Decisions for the owner

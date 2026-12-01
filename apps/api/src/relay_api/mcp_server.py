@@ -1,0 +1,231 @@
+"""The Relay connector: MCP over Streamable HTTP at /mcp (C4).
+
+Auth: `Authorization: Bearer <token>` on every request (ADR 0016). Accepted tokens are
+project-scoped access tokens, and OAuth tokens from C6. Every tool call re-checks access
+through the same services the API uses. Writes always arrive as drafts for a person.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+import anyio
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.provider import AccessToken, TokenVerifier
+from mcp.server.auth.settings import AuthSettings
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy import select
+
+from . import services as svc
+from .errors import AppError, NotFound
+from .models import Artifact
+
+INSTRUCTIONS = (
+    "Relay holds a shared project: current files and their versions, a log of decisions, "
+    "findings and open items, and what changed. Before relying on earlier assumptions, call "
+    "get_project_context (or get_changes_since with the last revision you saw). Cite item "
+    "numbers and the project revision. Drafts are provisional. Ask the user before calling "
+    "publish_finding or claim_editing. Never publish secrets or personal information."
+)
+MAX_EXCERPT = 200
+
+
+class RelayTokenVerifier(TokenVerifier):
+    def __init__(self, app_state, resource: str):
+        self.state = app_state
+        self.resource = resource
+
+    def _check(self, token: str) -> AccessToken | None:
+        with self.state.transaction() as db:
+            try:
+                actor = svc.authenticate(db, token, "connector")
+            except AppError:
+                return None
+            if actor.token.kind != "access":
+                return None  # login sessions are not accepted by the connector
+            scopes = ["read"] + (["write"] if actor.token.can_write else [])
+            return AccessToken(
+                token=token,
+                client_id=str(actor.token.id),
+                scopes=scopes,
+                expires_at=int(actor.token.expires_at.timestamp()),
+                resource=self.resource,
+                subject=str(actor.user.id),
+            )
+        return None
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        return await anyio.to_thread.run_sync(self._check, token)
+
+
+def build_mcp(app_state) -> FastMCP:
+    settings = app_state.settings
+    base = settings.base_url
+    host = urlparse(base).netloc
+    resource = f"{base}/mcp"
+
+    mcp = FastMCP(
+        "Relay",
+        instructions=INSTRUCTIONS,
+        token_verifier=RelayTokenVerifier(app_state, resource),
+        auth=AuthSettings(issuer_url=base, resource_server_url=resource, required_scopes=["read"], validate_token_resource=True),
+        streamable_http_path="/mcp",
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=[host, "127.0.0.1:*", "localhost:*"],
+            allowed_origins=[base, "https://claude.ai", "https://chatgpt.com", "http://127.0.0.1:*", "http://localhost:*"],
+        ),
+    )
+
+    def run(fn):
+        """Authenticate the caller for this call and run fn(db, actor) in a transaction."""
+        tok = get_access_token()
+        if tok is None:
+            raise ToolError("Not authenticated.")
+
+        def work():
+            with app_state.transaction() as db:
+                actor = svc.authenticate(db, tok.token, "connector")
+                return fn(db, actor)
+
+        try:
+            return work()
+        except AppError as exc:
+            raise ToolError(exc.message) from exc
+
+    def _artifact(db, actor, project_id: str, file: str) -> Artifact:
+        state = svc.get_state(db, actor, project_id)  # access check
+        for f in state["files"]:
+            if file in (f["artifact_id"], f["name"]) or f["name"].lower() == file.lower():
+                return db.get(Artifact, svc._uuid(f["artifact_id"]))
+        raise NotFound(f"No file named {file!r} in this project. Files: {', '.join(f['name'] for f in state['files']) or 'none'}.")
+
+    @mcp.tool()
+    def list_projects() -> dict[str, Any]:
+        """List the Relay projects this connection can see."""
+        return run(lambda db, a: {"projects": svc.list_projects(db, a)})
+
+    @mcp.tool()
+    def get_project_context(project_id: str, include_drafts: bool = False) -> dict[str, Any]:
+        """Current project state: files and latest versions (and who is editing them), accepted
+        decisions and findings, open items (including stale numbers found automatically), and
+        recent changes, with the project revision. Call this before relying on earlier assumptions."""
+        return run(lambda db, a: svc.get_context(db, a, project_id, include_drafts))
+
+    @mcp.tool()
+    def get_changes_since(project_id: str, revision: int) -> dict[str, Any]:
+        """What changed in the project after the given revision number."""
+        return run(lambda db, a: svc.events_since(db, a, project_id, revision, 200))
+
+    @mcp.tool()
+    def get_file_changes(project_id: str, file: str, version: int | None = None) -> dict[str, Any]:
+        """For a file version (default: current), the cell-by-cell changes versus the previous
+        version and the places in documents that still quote old numbers. `file` is a file name
+        such as 'Model.xlsx' or a file id."""
+
+        def fn(db, a):
+            art = _artifact(db, a, project_id, file)
+            _, ver = svc.get_version(db, a, project_id, art.id, version)
+            return {
+                "file": art.name,
+                "version": ver.version,
+                "uploaded_by": svc._version_dict(db, art, ver)["uploaded_by"],
+                "note": ver.note,
+                "status": ver.analysis_status,
+                "analysis": ver.analysis,
+                "notes": "Changes are computed by deterministic comparison, not AI. 'possibly_stale' "
+                "means a formula's inputs changed but its saved result did not; don't trust that value.",
+            }
+
+        return run(fn)
+
+    @mcp.tool()
+    def get_artifact_excerpt(
+        project_id: str, file: str, version: int | None = None, locators: list[str] | None = None, contains: str | None = None
+    ) -> dict[str, Any]:
+        """Read contents of a project file version (default: current). For spreadsheets, pass cell
+        locators like 'Assumptions!C5'; for decks and write-ups, locators like 'slide 3, Title 1' or
+        'para 4', or `contains` to search the text. Returns at most 200 entries."""
+
+        def fn(db, a):
+            import tempfile
+
+            from relay_artifacts import extract_document, extract_workbook
+
+            art = _artifact(db, a, project_id, file)
+            _, ver = svc.get_version(db, a, project_id, art.id, version)
+            ext = Path(art.name).suffix.lower()
+            with tempfile.TemporaryDirectory(prefix="relay-") as d:
+                p = Path(d) / f"f{ext}"
+                p.write_bytes(app_state.storage.get(ver.storage_key))
+                if ext in (".xlsx", ".xlsm"):
+                    cells = extract_workbook(p).cells
+                    keys = [k for k in (locators or cells.keys()) if k in cells]
+                    if contains:
+                        keys = [k for k in keys if contains.lower() in (cells[k].label + " " + str(cells[k].value)).lower()]
+                    entries = {
+                        k: {"label": cells[k].label, "value": cells[k].value, "formula": cells[k].formula,
+                            **({"cache_missing": True} if cells[k].cache_missing else {})}
+                        for k in keys[:MAX_EXCERPT]
+                    }
+                elif ext in (".pptx", ".docx", ".md", ".txt"):
+                    blocks = extract_document(p)
+                    sel = [b for b in blocks if (not locators or b.locator in locators) and (not contains or contains.lower() in b.text.lower())]
+                    keys = [b.locator for b in sel]
+                    entries = {b.locator: b.text for b in sel[:MAX_EXCERPT]}
+                else:
+                    raise NotFound(f"{art.name}: contents of this file type can't be read.")
+            return {
+                "file": art.name, "version": ver.version, "is_current": ver.version == art.current_version,
+                "entries": entries, "truncated": len(keys) > MAX_EXCERPT,
+                "missing_locators": [loc for loc in (locators or []) if loc not in entries],
+            }
+
+        return run(fn)
+
+    @mcp.tool()
+    def publish_finding(project_id: str, text: str, reason: str, idempotency_key: str, kind: str = "finding") -> dict[str, Any]:
+        """Add a finding or decision to the project log as a DRAFT for a person to accept or
+        reject. Ask the user before calling. kind: 'finding', 'decision' or 'open_item'. Use a new
+        idempotency_key per distinct note; reuse it only to retry the same note."""
+        return run(lambda db, a: svc.add_log_item(db, a, project_id, kind, text, reason, {"via": "connector"}, idempotency_key))
+
+    @mcp.tool()
+    def claim_editing(project_id: str, file: str, release: bool = False) -> dict[str, Any]:
+        """Tell collaborators you are about to edit a file (or release=True when done), so two
+        people don't edit the same file at once. Fails if someone else is editing it. Ask the user first."""
+
+        def fn(db, a):
+            art = _artifact(db, a, project_id, file)
+            return svc.claim_editing(db, a, project_id, art.id, release)
+
+        return run(fn)
+
+    return mcp
+
+
+def attach(app) -> None:
+    """Mount the connector on the FastAPI app and run its session manager with the app."""
+    from contextlib import asynccontextmanager
+
+    mcp = build_mcp(app.state)
+    mcp_app = mcp.streamable_http_app()
+    app.state.mcp = mcp
+    previous = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(a):
+        async with mcp.session_manager.run():
+            async with previous(a) as st:
+                yield st
+
+    app.router.lifespan_context = lifespan
+    app.mount("/", mcp_app)
+    app.state.started_at = time.time()

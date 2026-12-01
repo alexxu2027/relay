@@ -23,7 +23,13 @@ Read this first. Update it last. Applies to any person or AI working on this rep
   - Uploading a new model version compares it with the previous one, checks the current deck and write-up, stores the result on the version, and opens one log item listing every stale place. Uploading a document checks it against the latest model change.
   - An unreadable file still uploads; its analysis is marked failed.
   - 70 tests in total pass locally, and CI passes with PostgreSQL.
-- C4 to C7 not started.
+- **C4 real connector: done.** `apps/api/src/relay_api/mcp_server.py` serves MCP at `/mcp` on the app.
+  - Tools: list_projects, get_project_context, get_changes_since, get_file_changes, get_artifact_excerpt, publish_finding (always a draft), claim_editing.
+  - Auth: a project-scoped access token as a Bearer header. Login sessions are refused.
+  - 11 tests use a real MCP client against a running server. They cover the key milestone check (Alice's AI sees Bob's model change and the stale deck numbers), read-only tokens, foreign projects, revocation taking effect immediately, and idempotent drafts.
+  - Not yet verified live with Claude (ISSUES U6).
+- Fixed along the way: added `app.state.transaction()`. Code outside FastAPI dependencies must use it; returning out of a `for db in db_scope()` loop skips the commit.
+- C5 to C7 not started.
 - Dev machine: PostgreSQL 17 runs as a Windows service on 127.0.0.1:5432. The superuser password is in the repo's ignored `.env`.
 
 ## Decisions made
