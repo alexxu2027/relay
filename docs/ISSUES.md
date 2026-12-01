@@ -4,7 +4,11 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 
 ## Unverified (needs a live test or source check)
 
-- **U1. Personal-plan connector support.** The spec says Claude personal plans support remote MCP custom connectors, and that ChatGPT full MCP is for Business, Enterprise and Edu, read-only on Pro, with Plus not established. This comes from the planning package's reading of provider help pages on 2026-11-30. It has not been re-checked or tested here. Step 1 tests it.
+- **U1. Personal-plan connector support. Documentation re-checked 2026-11-30; live test still pending.**
+  - Claude support article 11175166 says custom connectors using remote MCP are available on Free, Pro, Max, Ultra, Team and Enterprise plans. Free users are limited to one custom connector.
+  - Claude: no plan-based read/write limit is stated. Auth options are OAuth ("Use Claude's published identity", "Register automatically", or "Use your own OAuth client" with redirect `https://claude.ai/api/mcp/auth_callback`) or "No sign in" with fixed request headers. The server must be public on HTTPS port 443. Claude connects from Anthropic's cloud for every client.
+  - OpenAI article 12584461 says full MCP is for Business and Enterprise/Edu, on web only. Pro can connect with read/fetch only. Free and Plus are not mentioned, so assume they are unsupported until tested.
+  - Consequence: the second-AI check (U5) on a free ChatGPT account will likely fail. Record the actual result.
 - **U2. Tool use without prompting.** Unknown how often a chat AI calls Relay without being told to. Measured in checklist Part B, prompt 8.
 - **U3. Origin and Host headers from AI hosts.** The test server rejects unknown Host headers and unknown Origin headers (DNS-rebinding protection). If a host sends an Origin other than `https://claude.ai` or `https://chatgpt.com`, connection may fail. If so, record the header and adjust `allowed_origins`.
 - **U4. OAuth compatibility (spec G0-03).** The test server has no login (ADR 0013). The real connector needs OAuth, and which implementation works with each host is still untested.
