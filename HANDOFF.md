@@ -34,7 +34,13 @@ Read this first. Update it last. Applies to any person or AI working on this rep
   - Files open in Office are not replaced; the helper waits and says so.
   - Editing warnings and change-check summaries are shown.
   - 12 tests with two simulated people and folders against a running server; 93 tests in total.
-- C6 (OAuth) and C7 (hosting recommendation) not started.
+- **C6 connector OAuth: done.** `apps/api/src/relay_api/oauth.py` plus a consent page.
+  - Hosts can register themselves, send the user to sign in and pick one project, then exchange a PKCE code for a 1-hour token and a rotating refresh token.
+  - Static access tokens from the project page still work too.
+  - 11 OAuth tests, including reused codes, wrong PKCE, another client's code, someone else's project, deny, viewer read-only, and refresh rotation.
+  - 104 tests in total.
+  - New open items: ISSUES U7 (SDK revoke quirk) and U8 (cleanup).
+- C7 (hosting recommendation) not started.
 - Dev machine: PostgreSQL 17 runs as a Windows service on 127.0.0.1:5432. The superuser password is in the repo's ignored `.env`.
 
 ## Decisions made

@@ -310,6 +310,60 @@ def revoke_token(project_id: str, token_id: str, request: Request, csrf: str = F
     return _post(request, db, project_id, csrf, lambda a: svc.revoke_access_token(db, a, token_id), "Token revoked.")
 
 
+# ---------------------------------------------------------------- OAuth consent (C6)
+
+
+@router.get("/oauth/consent", response_class=HTMLResponse)
+def consent_page(request: Request, req: str = "", db: Session = Depends(get_db)):
+    from . import oauth
+
+    actor = _actor(request, db)
+    if actor is None:
+        return RedirectResponse(f"/login?next={quote('/oauth/consent?req=' + req)}", status_code=303)
+    try:
+        _, client = oauth.pending_request(db, req)
+    except AppError as e:
+        return _render(request, "error.html", {"user": actor.user, "message": e.message}, status=404)
+    from urllib.parse import urlparse
+
+    redirect = (client.get("redirect_uris") or [""])[0]
+    return _render(
+        request,
+        "consent.html",
+        {
+            "user": actor.user,
+            "req": req,
+            "client_name": client.get("client_name") or "An AI app",
+            "redirect_host": urlparse(str(redirect)).netloc,
+            "projects": svc.list_projects(db, actor),
+        },
+    )
+
+
+@router.post("/oauth/consent")
+def consent_post(
+    request: Request,
+    req: str = Form(...),
+    decision: str = Form(...),
+    project_id: str = Form(""),
+    allow_write: bool = Form(False),
+    csrf: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    from . import oauth
+
+    actor = _actor(request, db)
+    if actor is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        _check_csrf(request, csrf)
+        url = oauth.approve(db, actor, req, project_id, allow_write) if decision == "approve" else oauth.deny(db, req)
+    except AppError as e:
+        db.rollback()
+        return _render(request, "error.html", {"user": actor.user, "message": e.message}, status=e.status)
+    return RedirectResponse(url, status_code=303)
+
+
 # ---------------------------------------------------------------- invites
 
 

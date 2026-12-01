@@ -12,10 +12,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import anyio
 from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.server.auth.provider import AccessToken, TokenVerifier
-from mcp.server.auth.settings import AuthSettings
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
@@ -24,6 +22,7 @@ from sqlalchemy import select
 from . import services as svc
 from .errors import AppError, NotFound
 from .models import Artifact
+from .oauth import SCOPES, RelayOAuthProvider
 
 INSTRUCTIONS = (
     "Relay holds a shared project: current files and their versions, a log of decisions, "
@@ -35,45 +34,28 @@ INSTRUCTIONS = (
 MAX_EXCERPT = 200
 
 
-class RelayTokenVerifier(TokenVerifier):
-    def __init__(self, app_state, resource: str):
-        self.state = app_state
-        self.resource = resource
-
-    def _check(self, token: str) -> AccessToken | None:
-        with self.state.transaction() as db:
-            try:
-                actor = svc.authenticate(db, token, "connector")
-            except AppError:
-                return None
-            if actor.token.kind != "access":
-                return None  # login sessions are not accepted by the connector
-            scopes = ["read"] + (["write"] if actor.token.can_write else [])
-            return AccessToken(
-                token=token,
-                client_id=str(actor.token.id),
-                scopes=scopes,
-                expires_at=int(actor.token.expires_at.timestamp()),
-                resource=self.resource,
-                subject=str(actor.user.id),
-            )
-        return None
-
-    async def verify_token(self, token: str) -> AccessToken | None:
-        return await anyio.to_thread.run_sync(self._check, token)
-
-
 def build_mcp(app_state) -> FastMCP:
     settings = app_state.settings
     base = settings.base_url
     host = urlparse(base).netloc
     resource = f"{base}/mcp"
 
+    # The OAuth provider (C6) also accepts the static access tokens from the project page
+    # (ADR 0016) through load_access_token, so both connection styles work.
     mcp = FastMCP(
         "Relay",
         instructions=INSTRUCTIONS,
-        token_verifier=RelayTokenVerifier(app_state, resource),
-        auth=AuthSettings(issuer_url=base, resource_server_url=resource, required_scopes=["read"], validate_token_resource=True),
+        auth_server_provider=RelayOAuthProvider(app_state, resource),
+        auth=AuthSettings(
+            issuer_url=base,
+            resource_server_url=resource,
+            required_scopes=["read"],
+            validate_token_resource=True,
+            # Clients may ask for both scopes; the person decides on the consent page whether
+            # write is actually granted, and viewers only ever get read.
+            client_registration_options=ClientRegistrationOptions(enabled=True, valid_scopes=SCOPES, default_scopes=SCOPES),
+            revocation_options=RevocationOptions(enabled=True),
+        ),
         streamable_http_path="/mcp",
         stateless_http=True,
         json_response=True,

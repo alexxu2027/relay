@@ -229,6 +229,51 @@ class EditingClaim(Base):
     )
 
 
+class OAuthClient(Base):
+    """An OAuth client (e.g. an AI host) registered via dynamic client registration."""
+
+    __tablename__ = "oauth_clients"
+    client_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    info: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+
+
+class OAuthPending(Base):
+    """An authorization request waiting for the user's consent."""
+
+    __tablename__ = "oauth_pending"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256 of the request handle
+    client_id: Mapped[str] = mapped_column(String(100), ForeignKey("oauth_clients.client_id", ondelete="CASCADE"))
+    params: Mapped[dict] = mapped_column(JSONB)
+    expires_at: Mapped[datetime] = mapped_column(TS)
+
+
+class OAuthCode(Base):
+    __tablename__ = "oauth_codes"
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(100), ForeignKey("oauth_clients.client_id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("users.id", ondelete="CASCADE"))
+    project_id: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("projects.id", ondelete="CASCADE"))
+    can_write: Mapped[bool] = mapped_column(Boolean, default=False)
+    params: Mapped[dict] = mapped_column(JSONB)  # code_challenge, redirect_uri, scopes, resource
+    expires_at: Mapped[datetime] = mapped_column(TS)
+    used_at: Mapped[datetime | None] = mapped_column(TS)
+
+
+class OAuthRefreshToken(Base):
+    __tablename__ = "oauth_refresh_tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(100), ForeignKey("oauth_clients.client_id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("users.id", ondelete="CASCADE"))
+    project_id: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("projects.id", ondelete="CASCADE"))
+    can_write: Mapped[bool] = mapped_column(Boolean, default=False)
+    resource: Mapped[str | None] = mapped_column(String(500))
+    access_token_id: Mapped[uuid.UUID | None] = mapped_column(ID, ForeignKey("auth_tokens.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(TS)
+    revoked_at: Mapped[datetime | None] = mapped_column(TS)
+
+
 class ContextReceipt(Base):
     """Record that someone (or their AI) retrieved project context at a given revision.
     Not a claim about what the AI actually read."""

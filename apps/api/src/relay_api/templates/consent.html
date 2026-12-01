@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Connect {{ client_name }} - Relay{% endblock %}
+{% block content %}
+<div style="max-width:560px;margin:24px auto;">
+  <h1>Connect {{ client_name }} to Relay</h1>
+  <p><strong>{{ client_name }}</strong> ({{ redirect_host }}) is asking to use Relay as <strong>{{ user.display_name }}</strong>.</p>
+  {% if projects %}
+  <form method="post" action="/oauth/consent">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="req" value="{{ req }}">
+    <p><label>Which project may it see? (one only)<br>
+      <select name="project_id">{% for p in projects %}<option value="{{ p.project_id }}">{{ p.name }} ({{ p.role }})</option>{% endfor %}</select></label></p>
+    <p><label><input type="checkbox" name="allow_write" value="true"> Also let it add notes and claim files for editing.
+      Notes always arrive as drafts for a person to accept. Viewers can only allow reading.</label></p>
+    <p class="muted">It can't accept or reject items, invite people or see other projects. You can revoke it any time on the project page.</p>
+    <p><button name="decision" value="approve" type="submit">Allow</button>
+       <button class="secondary" name="decision" value="deny" type="submit">Deny</button></p>
+  </form>
+  {% else %}
+  <p>You don't belong to any project yet. Create one or accept an invite first.</p>
+  <form method="post" action="/oauth/consent"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="req" value="{{ req }}">
+    <button class="secondary" name="decision" value="deny" type="submit">Cancel</button></form>
+  {% endif %}
+</div>
+{% endblock %}
