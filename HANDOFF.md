@@ -40,18 +40,20 @@ Read this first. Update it last. Applies to any person or AI working on this rep
   - 11 OAuth tests, including reused codes, wrong PKCE, another client's code, someone else's project, deny, viewer read-only, and refresh rotation.
   - 104 tests in total.
   - New open items: ISSUES U7 (SDK revoke quirk) and U8 (cleanup).
-- C7 (hosting recommendation) not started.
+- **C7 hosting recommendation: written** (`docs/hosting-recommendation.md`). Nothing is set up.
+  - For the pilot: run on the owner's desktop behind a stable free tunnel.
+  - Later: an always-on VM with Neon and R2, which needs an S3 storage backend first.
+  - Awaiting the owner's decision (ISSUES D2).
+
+## Next (needs people)
+
+1. Owner decides hosting (D2). If option A: set up the tunnel, `RELAY_BASE_URL`, and `RELAY_COOKIE_SECURE=true`.
+2. Live session with both pilot users on the real app: sign up, invite, connect Claude (try OAuth "Sign in", then the header token as fallback), run relay-sync on both machines, and redo the Sphere workflow on synthetic files. Record the results for ISSUES U1, U2, U4, U5, U6.
 - Dev machine: PostgreSQL 17 runs as a Windows service on 127.0.0.1:5432. The superuser password is in the repo's ignored `.env`.
 
 ## Decisions made
 
 See `docs/adr/`. Key ones: files are stored in Relay itself, not a third-party drive (0010). Milestone 1 is reordered around the two-person workflow (0011). The core is model-agnostic (0012). The test server has no login but uses a secret URL and fake data (0013). The repo is public (0014).
-
-## Next
-
-1. Run the live test session with both pilot users. Fill in the checklist results table and copy it into `docs/ISSUES.md` (resolve U1, U2, U3, U5).
-2. Decide on step 2 login and hosting (D2, D3).
-3. Step 2: app core (PostgreSQL, projects, members, file versions, project log), with isolation tests first.
 
 ## Open issues
 
