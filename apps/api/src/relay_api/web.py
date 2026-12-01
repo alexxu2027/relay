@@ -7,7 +7,7 @@ import secrets
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
@@ -239,7 +239,7 @@ def download(project_id: str, artifact_id: str, request: Request, version: int |
     return Response(
         request.app.state.storage.get(ver.storage_key),
         media_type="application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="v{ver.version}_{art.name}"'},
+        headers={"Content-Disposition": svc.content_disposition(f"v{ver.version}_{art.name}")},
     )
 
 

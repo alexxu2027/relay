@@ -5,7 +5,7 @@ description = "Relay app core: projects, members, file versions, project log, co
 requires-python = ">=3.12"
 dependencies = [
     "relay-artifacts",
-    "fastapi>=0.160",
+    "fastapi>=0.121.1",  # Depends(scope="function") is 0.121.0; 0.121.1 fixed it for top-level deps
     "uvicorn>=0.30",
     "sqlalchemy>=2.0.30",
     "psycopg[binary]>=3.2",

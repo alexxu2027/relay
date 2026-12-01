@@ -108,6 +108,19 @@ def test_new_token_is_shown_once(app):
     assert c.get(f"/v1/projects/{pid}/state", headers={"Authorization": f"Bearer {tok}"}).status_code == 200
 
 
+def test_web_download_with_non_ascii_name(app):
+    c = TestClient(app)
+    _signup(c, "ines")
+    pid = _project_id(c)
+    page = c.get(f"/p/{pid}")
+    c.post(f"/p/{pid}/files", data={"csrf": _csrf(page.text), "expected_version": "0"}, files={"file": ("Model – v2.xlsx", b"data")})
+    page = c.get(f"/p/{pid}")
+    href = re.search(rf'href="(/p/{pid}/files/[0-9a-f-]+/download)"', page.text).group(1)
+    r = c.get(href)
+    assert r.status_code == 200 and r.content == b"data"
+    assert "filename*=UTF-8''v1_Model%20%E2%80%93%20v2.xlsx" in r.headers["content-disposition"]
+
+
 def test_open_redirect_is_blocked(app):
     c = TestClient(app)
     page = c.get("/signup")

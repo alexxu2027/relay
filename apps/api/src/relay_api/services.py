@@ -431,6 +431,15 @@ def upload_version(
     return _version_dict(db, art, ver) | {"created": True}
 
 
+def content_disposition(filename: str) -> str:
+    """Attachment header that works for any file name. HTTP headers are Latin-1, so non-ASCII
+    names (en dashes, accents, CJK) go in the RFC 5987 filename* form, with an ASCII fallback."""
+    from urllib.parse import quote
+
+    fallback = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else "_" for c in filename) or "download"
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+
+
 def _version_dict(db: Session, art: Artifact, ver: ArtifactVersion) -> dict:
     return {
         "artifact_id": str(art.id),

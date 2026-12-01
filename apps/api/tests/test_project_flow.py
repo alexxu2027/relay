@@ -55,6 +55,25 @@ def test_upload_checks(team):
     assert r.status_code == 201 and r.json()["name"] == "passwd"  # path stripped, stored as a plain name
 
 
+def test_non_ascii_file_names_download(team):
+    """Regression (code review): names outside Latin-1 used to crash downloads with a 500."""
+    from urllib.parse import quote
+
+    import re as _re
+
+    alice, _, _, pid, _ = team
+    for name in ["Model – v2.xlsx", "Modèle financier.xlsx", "估值模型.xlsx", 'odd "quote".txt']:
+        r = alice.upload(pid, name, f"bytes of {name}".encode(), 0)
+        assert r.status_code == 201, r.text
+        aid = r.json()["artifact_id"]
+        d = alice.get(f"/v1/projects/{pid}/files/{aid}/content")
+        assert d.status_code == 200 and d.content == f"bytes of {name}".encode()
+        cd = d.headers["content-disposition"]
+        stored = r.json()["name"]  # the HTTP client percent-encodes quote marks in multipart names
+        assert f"filename*=UTF-8''{quote(stored, safe='')}" in cd
+        assert _re.search(r'filename="[ -~]+"', cd)  # plain-ASCII fallback for old clients
+
+
 def test_editing_claims(team):
     alice, bob, _, pid, _ = team
     aid = alice.upload(pid, "Model.xlsx", b"v1", 0).json()["artifact_id"]

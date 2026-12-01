@@ -209,7 +209,7 @@ def content(
         content=data,
         media_type="application/octet-stream",
         headers={
-            "Content-Disposition": f'attachment; filename="{art.name}"',
+            "Content-Disposition": svc.content_disposition(art.name),
             "X-Relay-Version": str(ver.version),
             "X-Relay-Sha256": ver.sha256,
         },
