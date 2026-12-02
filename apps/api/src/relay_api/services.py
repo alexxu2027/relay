@@ -31,7 +31,7 @@ from .models import (
     User,
     utcnow,
 )
-from .storage import LocalStorage
+from .storage import Storage
 
 ROLE_RANK = {"viewer": 1, "editor": 2, "owner": 3}
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
@@ -351,7 +351,7 @@ def clean_filename(name: str) -> str:
 
 def upload_version(
     db: Session,
-    storage: LocalStorage,
+    storage: Storage,
     actor: Actor,
     project_id: Any,
     filename: str,

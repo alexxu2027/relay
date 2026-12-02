@@ -31,6 +31,11 @@ class Settings:
     session_days: int
     access_token_days: int
     invite_hours: int
+    storage_backend: str = "local"
+    s3_bucket: str = ""
+    s3_endpoint: str = ""
+    s3_region: str = ""
+    s3_prefix: str = ""
 
 
 def load_settings() -> Settings:
@@ -44,4 +49,9 @@ def load_settings() -> Settings:
         session_days=int(os.environ.get("RELAY_SESSION_DAYS", "14")),
         access_token_days=int(os.environ.get("RELAY_ACCESS_TOKEN_DAYS", "30")),
         invite_hours=int(os.environ.get("RELAY_INVITE_HOURS", "72")),
+        storage_backend=os.environ.get("RELAY_STORAGE", "local").strip().lower(),
+        s3_bucket=os.environ.get("RELAY_S3_BUCKET", ""),
+        s3_endpoint=os.environ.get("RELAY_S3_ENDPOINT", ""),
+        s3_region=os.environ.get("RELAY_S3_REGION", ""),
+        s3_prefix=os.environ.get("RELAY_S3_PREFIX", ""),
     )

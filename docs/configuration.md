@@ -1,0 +1,29 @@
+# Configuration
+
+All settings are environment variables. During local development they can also go in the repo's ignored `.env` file. Every setting has a default that suits the two-person pilot.
+
+## Core
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `RELAY_DATABASE_URL` | local Postgres | Database connection. |
+| `RELAY_BASE_URL` | `http://127.0.0.1:8000` | Public address of the app (used in links and OAuth). |
+| `RELAY_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS. |
+| `RELAY_MAX_UPLOAD_MB` | `20` | Largest single file upload. |
+| `RELAY_SESSION_DAYS` | `14` | How long a login lasts. |
+| `RELAY_ACCESS_TOKEN_DAYS` | `30` | Default access token lifetime. |
+| `RELAY_INVITE_HOURS` | `72` | How long an invite link works. |
+
+## File storage (S1)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `RELAY_STORAGE` | `local` | `local` (a folder) or `s3` (Cloudflare R2, AWS S3 or any S3-compatible store). |
+| `RELAY_STORAGE_DIR` | `var/storage` in the repo | Folder for `local` storage. |
+| `RELAY_S3_BUCKET` | none | Bucket name. Required for `s3`. |
+| `RELAY_S3_ENDPOINT` | AWS | Endpoint URL. For R2: `https://<account id>.r2.cloudflarestorage.com`. |
+| `RELAY_S3_REGION` | none | Region. R2 uses `auto`. |
+| `RELAY_S3_PREFIX` | none | Optional folder inside the bucket, so several apps can share one bucket. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | none | S3 credentials (for R2, an R2 API token's key pair). |
+
+Files are stored under their SHA-256 hash and checked against it on every read. A missing file returns `500 file_unavailable`; damaged data or an unreachable store returns `503 storage_unavailable`. `/ready` checks storage too.

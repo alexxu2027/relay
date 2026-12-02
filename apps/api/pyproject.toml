@@ -13,6 +13,7 @@ dependencies = [
     "jinja2>=3.1",
     "python-multipart>=0.0.9",
     "mcp>=1.20,<2",
+    "boto3>=1.35",
 ]
 
 [tool.uv.sources]

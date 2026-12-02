@@ -13,7 +13,7 @@ from .api import router as api_router
 from .config import Settings, load_settings
 from .db import make_engine, make_sessionmaker, session_scope, transaction
 from .errors import AppError
-from .storage import LocalStorage
+from .storage import ObjectMissing, StorageError, make_storage
 
 log = logging.getLogger("relay")
 
@@ -36,7 +36,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.state.session_factory = factory
     app.state.db_scope = lambda: session_scope(factory)
     app.state.transaction = lambda: transaction(factory)
-    app.state.storage = LocalStorage(settings.storage_dir)
+    app.state.storage = make_storage(settings)
 
     @app.middleware("http")
     async def request_id(request: Request, call_next):
@@ -53,6 +53,13 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
             log.error("request %s failed: %s", request.state.request_id, exc.code)
         return _envelope(exc.status, exc.code, exc.message, request, exc.details)
 
+    @app.exception_handler(StorageError)
+    async def storage_error(request: Request, exc: StorageError):
+        log.error("request %s storage failure: %s", request.state.request_id, exc)
+        if isinstance(exc, ObjectMissing):
+            return _envelope(500, "file_unavailable", "This file's stored content is missing. An administrator has been notified in the logs.", request)
+        return _envelope(503, "storage_unavailable", "File storage is unavailable or returned damaged data. Try again later.", request)
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         fields = [".".join(str(p) for p in e.get("loc", [])) for e in exc.errors()]
@@ -66,7 +73,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     def ready():
         with app.state.transaction() as db:
             svc.health(db)
-        return {"status": "ready"}
+        app.state.storage.check()
+        return {"status": "ready", "storage": app.state.storage.name}
 
     app.include_router(api_router)
 
