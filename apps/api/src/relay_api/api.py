@@ -46,7 +46,9 @@ def get_actor(request: Request, db: Session = DB) -> svc.Actor:
             raise Unauthorized("Missing or invalid CSRF token.")
     client = request.headers.get("x-relay-client", "")
     via = "sync" if client == "sync" else ("web" if from_cookie else "api")
-    return svc.authenticate(db, token, via)
+    actor = svc.authenticate(db, token, via)
+    request.state.user_id = str(actor.user.id)  # for the request log
+    return actor
 
 
 # ---------------------------------------------------------------- auth

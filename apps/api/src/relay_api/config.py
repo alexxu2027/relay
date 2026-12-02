@@ -41,6 +41,8 @@ class Settings:
     trust_proxy: bool = False
     project_quota_bytes: int = 2048 * 1024 * 1024
     max_projects_per_user: int = 50
+    log_format: str = "text"
+    admin_token: str = ""
 
 
 def load_settings() -> Settings:
@@ -64,4 +66,6 @@ def load_settings() -> Settings:
         trust_proxy=os.environ.get("RELAY_TRUST_PROXY", "false").lower() == "true",
         project_quota_bytes=int(os.environ.get("RELAY_PROJECT_QUOTA_MB", "2048")) * 1024 * 1024,
         max_projects_per_user=int(os.environ.get("RELAY_MAX_PROJECTS_PER_USER", "50")),
+        log_format=os.environ.get("RELAY_LOG_FORMAT", "text").strip().lower(),
+        admin_token=os.environ.get("RELAY_ADMIN_TOKEN", ""),
     )

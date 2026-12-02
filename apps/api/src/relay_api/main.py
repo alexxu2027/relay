@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hmac
 import logging
+import time
 import uuid
 
 from fastapi import FastAPI, Request
@@ -32,6 +34,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     app = FastAPI(title="Relay", version="0.1.0", docs_url="/v1/docs", openapi_url="/v1/openapi.json")
     app.state.settings = settings
+    from .monitoring import Stats, configure_logging, log_request
+
+    configure_logging(settings.log_format)
+    app.state.stats = Stats()
     app.state.engine = engine
     app.state.session_factory = factory
     app.state.db_scope = lambda: session_scope(factory)
@@ -76,7 +82,15 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     @app.middleware("http")
     async def request_id(request: Request, call_next):
         request.state.request_id = uuid.uuid4().hex[:16]
-        response = await call_next(request)
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            app.state.stats.record(500)
+            log_request(request, 500, started)
+            raise  # the catch-all handler below turns it into a clean 500
+        app.state.stats.record(response.status_code)
+        log_request(request, response.status_code, started)
         response.headers["X-Request-Id"] = request.state.request_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -98,6 +112,15 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
             return _envelope(500, "file_unavailable", "This file's stored content is missing. An administrator has been notified in the logs.", request)
         return _envelope(503, "storage_unavailable", "File storage is unavailable or returned damaged data. Try again later.", request)
 
+    @app.exception_handler(Exception)
+    async def unexpected(request: Request, exc: Exception):
+        rid = getattr(request.state, "request_id", None) or uuid.uuid4().hex[:16]
+        request.state.request_id = rid
+        log.error("request %s crashed: %s", rid, type(exc).__name__, exc_info=exc, extra={"fields": {"request_id": rid}})
+        resp = _envelope(500, "internal", "Something went wrong on our side. Quote this request id if you report it.", request)
+        resp.headers["X-Request-Id"] = rid
+        return resp
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         fields = [".".join(str(p) for p in e.get("loc", [])) for e in exc.errors()]
@@ -109,10 +132,36 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     @app.get("/ready")
     def ready():
-        with app.state.transaction() as db:
-            svc.health(db)
-        app.state.storage.check()
+        failed = []
+        try:
+            with app.state.transaction() as db:
+                svc.health(db)
+        except Exception as exc:
+            log.error("readiness: database check failed: %s", type(exc).__name__)
+            failed.append("database")
+        try:
+            app.state.storage.check()
+        except Exception as exc:
+            log.error("readiness: storage check failed: %s", type(exc).__name__)
+            failed.append("storage")
+        if failed:
+            return JSONResponse(status_code=503, content={"status": "not_ready", "failed": failed})
         return {"status": "ready", "storage": app.state.storage.name}
+
+    @app.get("/v1/admin/stats", include_in_schema=False)
+    def admin_stats(request: Request):
+        # Off unless RELAY_ADMIN_TOKEN is set; any wrong or missing token looks like no such page.
+        expected = settings.admin_token
+        auth = request.headers.get("authorization", "")
+        sent = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if not expected or not sent or not hmac.compare_digest(sent.encode(), expected.encode()):
+            return _envelope(404, "not_found", "Not found.", request)
+        cleanup = getattr(app.state, "cleanup", None)
+        return app.state.stats.snapshot() | {
+            "storage": app.state.storage.name,
+            "rate_limits": settings.rate_limits,
+            "last_cleanup": cleanup.last_result if cleanup else None,
+        }
 
     app.include_router(api_router)
 

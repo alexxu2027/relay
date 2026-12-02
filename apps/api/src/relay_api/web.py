@@ -52,7 +52,10 @@ def _actor(request: Request, db: Session) -> svc.Actor | None:
         a = svc.authenticate(db, tok, "web")
     except AppError:
         return None
-    return a if a.token.kind == "session" else None
+    if a.token.kind != "session":
+        return None
+    request.state.user_id = str(a.user.id)  # for the request log
+    return a
 
 
 def _back(url: str, msg: str | None = None, err: str | None = None) -> RedirectResponse:

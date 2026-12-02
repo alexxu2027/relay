@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 
 def make_engine(url: str) -> Engine:
-    return create_engine(url, pool_pre_ping=True, future=True)
+    # hide_parameters: SQL errors in logs never include the values (hashes, emails, text).
+    return create_engine(url, pool_pre_ping=True, future=True, hide_parameters=True)
 
 
 def make_sessionmaker(engine: Engine) -> sessionmaker[Session]:

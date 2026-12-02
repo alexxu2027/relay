@@ -67,3 +67,16 @@ No settings. Commands, run on the server with the app's environment:
 - `uv run relay-admin restore --from <folder>` restores into an empty database and the configured storage. Add `--i-know-this-wipes` to replace an existing database's rows.
 
 A backup can be restored into a different storage backend (for example, local disk to R2), which is also the way to move storage. Keep backups somewhere other than the server. At larger scale, add the host's own Postgres backups and bucket versioning on top.
+
+## Monitoring (S5)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `RELAY_LOG_FORMAT` | `text` | `json` writes one JSON object per line, for a log service. |
+| `RELAY_ADMIN_TOKEN` | none | Turns on `/v1/admin/stats` (send it as `Authorization: Bearer`). Without it, the page answers 404. Use a long random value. |
+
+Every request writes one log line: request id, method, path (without the query string), status, time taken and user id. Headers, cookies, query strings and request bodies are never logged, and database errors hide their values. An unexpected crash returns `500 internal` with a request id and no internal details. The full trace goes to the log under the same id.
+
+- `/health` says the process is up.
+- `/ready` checks the database and storage, and returns `503` with `failed: ["database"]` and/or `["storage"]` when something is down.
+- `/v1/admin/stats` shows uptime, request counts by status class, rate-limited and server-error counts, the storage backend and the last cleanup result. It contains no user data.
