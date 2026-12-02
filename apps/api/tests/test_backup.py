@@ -38,6 +38,10 @@ def populated(app, team):
     idempotency records and OAuth rows."""
     alice, bob, eve, pid, eve_pid = team
     alice.invite(pid, "viewer")
+    wid = alice.post("/v1/workspaces", json={"name": "Équipe Sphère"}).json()["workspace_id"]
+    t = alice.post(f"/v1/workspaces/{wid}/invites", json={"role": "admin"}).json()["token"]
+    bob.post(f"/v1/workspace-invites/{t}/accept")
+    alice.post(f"/v1/workspaces/{wid}/invites", json={"role": "member"})  # left unused
     a1 = alice.upload(pid, "Model – vF3 (été).txt", "première version".encode(), 0).json()
     alice.upload(pid, "Model – vF3 (été).txt", b"second version", 1)
     bob.upload(pid, "deck.txt", b"deck v1", 0)

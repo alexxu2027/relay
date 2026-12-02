@@ -9,7 +9,7 @@ import secrets
 
 _N, _R, _P = 2**14, 8, 1
 
-TOKEN_PREFIX = {"session": "rly_s_", "access": "rly_a_", "invite": "rly_i_"}
+TOKEN_PREFIX = {"session": "rly_s_", "access": "rly_a_", "invite": "rly_i_", "workspace_invite": "rly_w_"}
 
 
 def hash_password(password: str) -> str:

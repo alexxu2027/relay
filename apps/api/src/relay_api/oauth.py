@@ -34,7 +34,7 @@ from sqlalchemy import select
 from . import security
 from . import services as svc
 from .errors import AppError
-from .models import AuthToken, OAuthClient, OAuthCode, OAuthPending, OAuthRefreshToken, ProjectMember, utcnow
+from .models import AuthToken, OAuthClient, OAuthCode, OAuthPending, OAuthRefreshToken, utcnow
 
 ACCESS_SECONDS = 3600
 REFRESH_DAYS = 30
@@ -185,9 +185,7 @@ class RelayOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Ref
             if r is None or r.revoked_at is not None:
                 raise TokenError("invalid_grant", "refresh token revoked")
             # The user must still be a member; a removed member's refresh fails.
-            role = db.scalar(
-                select(ProjectMember.role).where(ProjectMember.project_id == r.project_id, ProjectMember.user_id == r.user_id)
-            )
+            role = svc.effective_role(db, r.project_id, r.user_id)
             if role is None:
                 r.revoked_at = utcnow()
                 raise TokenError("invalid_grant", "access to the project was removed")

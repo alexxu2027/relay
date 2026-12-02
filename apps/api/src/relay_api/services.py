@@ -26,9 +26,13 @@ from .models import (
     Invite,
     LogItem,
     LogItemHistory,
+    OAuthRefreshToken,
     Project,
     ProjectMember,
     User,
+    Workspace,
+    WorkspaceInvite,
+    WorkspaceMember,
     utcnow,
 )
 from .storage import Storage
@@ -77,6 +81,11 @@ def signup(db: Session, email: str, password: str, display_name: str) -> User:
         raise Conflict("An account with this email already exists.")
     user = User(email=email, display_name=display_name, password_hash=security.hash_password(password))
     db.add(user)
+    db.flush()
+    ws = Workspace(name=f"{display_name[:180]}'s workspace", personal=True)
+    db.add(ws)
+    db.flush()
+    db.add(WorkspaceMember(workspace_id=ws.id, user_id=user.id, role="owner"))
     db.flush()
     return user
 
@@ -190,15 +199,32 @@ def revoke_access_token(db: Session, actor: Actor, token_id: Any) -> None:
 # ---------------------------------------------------------------- access control
 
 
+WS_RANK = {"member": 1, "admin": 2, "owner": 3}
+
+
+def effective_role(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> str | None:
+    """The user's role on a project: their project role, raised to owner if they are an
+    owner or admin of the project's workspace. None means no access."""
+    role = db.scalar(
+        select(ProjectMember.role).where(ProjectMember.project_id == project_id, ProjectMember.user_id == user_id)
+    )
+    ws_role = db.scalar(
+        select(WorkspaceMember.role)
+        .join(Project, Project.workspace_id == WorkspaceMember.workspace_id)
+        .where(Project.id == project_id, WorkspaceMember.user_id == user_id)
+    )
+    if ws_role in ("owner", "admin"):
+        return "owner"
+    return role
+
+
 def _membership(db: Session, actor: Actor, project_id: Any, need: str, lock: bool = False) -> tuple[Project, str]:
     """need: read | write | review | owner. Unknown project, non-member, or a token scoped to
     another project all produce the same NotFound, so existence is never revealed."""
     pid = _uuid(project_id, "project")
     if actor.token.kind == "access" and actor.token.project_id != pid:
         raise NotFound(PROJECT_NOT_FOUND)
-    role = db.scalar(
-        select(ProjectMember.role).where(ProjectMember.project_id == pid, ProjectMember.user_id == actor.user.id)
-    )
+    role = effective_role(db, pid, actor.user.id)
     if role is None:
         raise NotFound(PROJECT_NOT_FOUND)
     q = select(Project).where(Project.id == pid)
@@ -271,19 +297,24 @@ def _remember(db: Session, actor: Actor, project: Project, action: str, key: str
 # ---------------------------------------------------------------- projects and members
 
 
-def create_project(db: Session, actor: Actor, name: str, max_projects: int = 0) -> Project:
+def create_project(db: Session, actor: Actor, name: str, max_projects: int = 0, workspace_id: Any = None) -> Project:
+    """Creates a project in the given workspace (any member may), or the creator's personal one."""
     if not actor.is_person_session:
         raise Forbidden("Projects can only be created by a signed-in person.")
     name = (name or "").strip()
     if not name or len(name) > 200:
         raise Invalid("Project name must be 1 to 200 characters.")
+    if workspace_id:
+        ws, _ = _ws_membership(db, actor, workspace_id, "member")
+    else:
+        ws = _personal_workspace(db, actor.user)
     if max_projects:
         # Lock the user's row so two simultaneous creates can't both slip under the cap.
         db.execute(select(User.id).where(User.id == actor.user.id).with_for_update())
         owned = db.scalar(select(func.count()).select_from(Project).where(Project.owner_id == actor.user.id))
         if owned >= max_projects:
             raise QuotaExceeded(f"You can own at most {max_projects} projects.")
-    project = Project(name=name, owner_id=actor.user.id, revision=0)
+    project = Project(name=name, owner_id=actor.user.id, workspace_id=ws.id, revision=0)
     db.add(project)
     db.flush()
     db.add(ProjectMember(project_id=project.id, user_id=actor.user.id, role="owner"))
@@ -293,17 +324,31 @@ def create_project(db: Session, actor: Actor, name: str, max_projects: int = 0) 
 
 
 def list_projects(db: Session, actor: Actor) -> list[dict]:
+    """Projects the actor can open: their project memberships plus every project in a
+    workspace they own or administer."""
+    uid = actor.user.id
+    admin_ws = select(WorkspaceMember.workspace_id).where(
+        WorkspaceMember.user_id == uid, WorkspaceMember.role.in_(("owner", "admin"))
+    )
     q = (
-        select(Project, ProjectMember.role)
-        .join(ProjectMember, ProjectMember.project_id == Project.id)
-        .where(ProjectMember.user_id == actor.user.id)
+        select(Project, ProjectMember.role, Workspace.name, Project.workspace_id.in_(admin_ws))
+        .join(Workspace, Workspace.id == Project.workspace_id)
+        .outerjoin(ProjectMember, (ProjectMember.project_id == Project.id) & (ProjectMember.user_id == uid))
+        .where((ProjectMember.user_id.is_not(None)) | Project.workspace_id.in_(admin_ws))
         .order_by(Project.created_at)
     )
     if actor.token.kind == "access":
         q = q.where(Project.id == actor.token.project_id)
     return [
-        {"project_id": str(p.id), "name": p.name, "role": role, "revision": p.revision}
-        for p, role in db.execute(q).all()
+        {
+            "project_id": str(p.id),
+            "name": p.name,
+            "role": "owner" if is_admin else role,
+            "revision": p.revision,
+            "workspace_id": str(p.workspace_id),
+            "workspace": ws_name,
+        }
+        for p, role, ws_name, is_admin in db.execute(q).all()
     ]
 
 
@@ -698,7 +743,7 @@ def _files(db: Session, project: Project) -> list[dict]:
 def get_state(db: Session, actor: Actor, project_id: Any) -> dict:
     project, role = _membership(db, actor, project_id, "read")
     members = db.execute(
-        select(User.display_name, ProjectMember.role)
+        select(User.id, User.display_name, ProjectMember.role)
         .join(ProjectMember, ProjectMember.user_id == User.id)
         .where(ProjectMember.project_id == project.id)
         .order_by(ProjectMember.joined_at)
@@ -713,7 +758,8 @@ def get_state(db: Session, actor: Actor, project_id: Any) -> dict:
         "name": project.name,
         "revision": project.revision,
         "your_role": role,
-        "members": [{"name": n, "role": r} for n, r in members],
+        "workspace_id": str(project.workspace_id),
+        "members": [{"user_id": str(u), "name": n, "role": r} for u, n, r in members],
         "files": _files(db, project),
         "log_counts": counts,
     }
@@ -815,3 +861,334 @@ def last_receipts(db: Session, actor: Actor, project_id: Any) -> list[dict]:
 
 def health(db: Session) -> bool:
     return db.execute(text("select 1")).scalar() == 1
+
+
+# ---------------------------------------------------------------- workspaces (S6)
+
+WORKSPACE_NOT_FOUND = "Workspace not found."
+
+
+def _personal_workspace(db: Session, user: User) -> Workspace:
+    ws = db.scalar(
+        select(Workspace)
+        .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+        .where(Workspace.personal.is_(True), WorkspaceMember.user_id == user.id, WorkspaceMember.role == "owner")
+        .order_by(Workspace.created_at)
+        .limit(1)
+    )
+    if ws is None:  # e.g. the owner handed it over; make a new one
+        ws = Workspace(name=f"{user.display_name[:180]}'s workspace", personal=True)
+        db.add(ws)
+        db.flush()
+        db.add(WorkspaceMember(workspace_id=ws.id, user_id=user.id, role="owner"))
+        db.flush()
+    return ws
+
+
+def _ws_membership(db: Session, actor: Actor, workspace_id: Any, need: str, lock: bool = False) -> tuple[Workspace, str]:
+    """need: member | admin | owner. Workspaces are managed by people, not tokens. Outsiders
+    and unknown ids get the same NotFound."""
+    if not actor.is_person_session:
+        raise Forbidden("Workspaces can only be managed by a signed-in person.")
+    try:
+        wid = workspace_id if isinstance(workspace_id, uuid.UUID) else uuid.UUID(str(workspace_id))
+    except (ValueError, TypeError):
+        raise NotFound(WORKSPACE_NOT_FOUND)
+    q = select(Workspace).where(Workspace.id == wid)
+    if lock:
+        q = q.with_for_update()
+    ws = db.scalar(q)
+    role = None
+    if ws is not None:
+        role = db.scalar(
+            select(WorkspaceMember.role).where(WorkspaceMember.workspace_id == wid, WorkspaceMember.user_id == actor.user.id)
+        )
+    if ws is None or role is None:
+        raise NotFound(WORKSPACE_NOT_FOUND)
+    if WS_RANK[role] < WS_RANK[need]:
+        raise Forbidden("Only workspace owners can do this." if need == "owner" else "Only workspace owners and admins can do this.")
+    return ws, role
+
+
+def create_workspace(db: Session, actor: Actor, name: str) -> Workspace:
+    if not actor.is_person_session:
+        raise Forbidden("Workspaces can only be created by a signed-in person.")
+    name = (name or "").strip()
+    if not name or len(name) > 200:
+        raise Invalid("Workspace name must be 1 to 200 characters.")
+    ws = Workspace(name=name, personal=False)
+    db.add(ws)
+    db.flush()
+    db.add(WorkspaceMember(workspace_id=ws.id, user_id=actor.user.id, role="owner"))
+    db.flush()
+    return ws
+
+
+def list_workspaces(db: Session, actor: Actor) -> list[dict]:
+    if not actor.is_person_session:
+        raise Forbidden("Workspaces can only be managed by a signed-in person.")
+    rows = db.execute(
+        select(Workspace, WorkspaceMember.role)
+        .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+        .where(WorkspaceMember.user_id == actor.user.id)
+        .order_by(Workspace.personal.desc(), Workspace.created_at)
+    ).all()
+    return [{"workspace_id": str(w.id), "name": w.name, "personal": w.personal, "role": r} for w, r in rows]
+
+
+def get_workspace(db: Session, actor: Actor, workspace_id: Any) -> dict:
+    ws, role = _ws_membership(db, actor, workspace_id, "member")
+    members = db.execute(
+        select(User.id, User.display_name, WorkspaceMember.role)
+        .join(WorkspaceMember, WorkspaceMember.user_id == User.id)
+        .where(WorkspaceMember.workspace_id == ws.id)
+        .order_by(WorkspaceMember.joined_at)
+    ).all()
+    projects = db.execute(
+        select(Project.id, Project.name, ProjectMember.role)
+        .outerjoin(ProjectMember, (ProjectMember.project_id == Project.id) & (ProjectMember.user_id == actor.user.id))
+        .where(Project.workspace_id == ws.id)
+        .order_by(Project.created_at)
+    ).all()
+    admin = role in ("owner", "admin")
+    return {
+        "workspace_id": str(ws.id),
+        "name": ws.name,
+        "personal": ws.personal,
+        "your_role": role,
+        "members": [{"user_id": str(u), "name": n, "role": r} for u, n, r in members],
+        # Members see names only; your_role tells them whether they can open it.
+        "projects": [
+            {"project_id": str(pid), "name": n, "your_role": "owner" if admin else r} for pid, n, r in projects
+        ],
+    }
+
+
+def rename_workspace(db: Session, actor: Actor, workspace_id: Any, name: str) -> dict:
+    ws, _ = _ws_membership(db, actor, workspace_id, "admin")
+    name = (name or "").strip()
+    if not name or len(name) > 200:
+        raise Invalid("Workspace name must be 1 to 200 characters.")
+    ws.name = name
+    return {"workspace_id": str(ws.id), "name": ws.name}
+
+
+def create_workspace_invite(db: Session, actor: Actor, workspace_id: Any, role: str, hours: int) -> tuple[str, WorkspaceInvite]:
+    if role not in ("admin", "member"):
+        raise Invalid("Role must be admin or member.")
+    ws, _ = _ws_membership(db, actor, workspace_id, "owner" if role == "admin" else "admin")
+    raw = security.new_token("workspace_invite")
+    inv = WorkspaceInvite(
+        workspace_id=ws.id, token_hash=security.token_hash(raw), role=role, created_by=actor.user.id,
+        expires_at=utcnow() + timedelta(hours=hours),
+    )
+    db.add(inv)
+    db.flush()
+    return raw, inv
+
+
+def _live_ws_invite(db: Session, raw_token: str, lock: bool = False) -> WorkspaceInvite:
+    q = select(WorkspaceInvite).where(WorkspaceInvite.token_hash == security.token_hash(raw_token or ""))
+    if lock:
+        q = q.with_for_update()
+    inv = db.scalar(q)
+    if inv is None or inv.used_at is not None or inv.expires_at <= utcnow():
+        raise NotFound("This invite link is invalid, used or expired.")
+    return inv
+
+
+def workspace_invite_preview(db: Session, raw_token: str) -> dict:
+    inv = _live_ws_invite(db, raw_token)
+    ws = db.get(Workspace, inv.workspace_id)
+    return {"workspace_name": ws.name, "role": inv.role, "invited_by": db.get(User, inv.created_by).display_name}
+
+
+def accept_workspace_invite(db: Session, actor: Actor, raw_token: str) -> dict:
+    if not actor.is_person_session:
+        raise Forbidden("Invites can only be accepted by a signed-in person.")
+    inv = _live_ws_invite(db, raw_token, lock=True)
+    ws = db.scalar(select(Workspace).where(Workspace.id == inv.workspace_id).with_for_update())
+    member = db.get(WorkspaceMember, (ws.id, actor.user.id))
+    if member is None:
+        member = WorkspaceMember(workspace_id=ws.id, user_id=actor.user.id, role=inv.role)
+        db.add(member)
+    elif WS_RANK[inv.role] > WS_RANK[member.role]:
+        member.role = inv.role  # never a downgrade
+    inv.used_at, inv.used_by = utcnow(), actor.user.id
+    db.flush()
+    return {"workspace_id": str(ws.id), "name": ws.name, "role": member.role}
+
+
+def _owner_count(db: Session, workspace_id: uuid.UUID) -> int:
+    return db.scalar(
+        select(func.count()).select_from(WorkspaceMember).where(
+            WorkspaceMember.workspace_id == workspace_id, WorkspaceMember.role == "owner"
+        )
+    )
+
+
+def _target_ws_member(db: Session, ws: Workspace, user_id: Any) -> WorkspaceMember:
+    try:
+        uid = uuid.UUID(str(user_id))
+    except (ValueError, TypeError):
+        raise NotFound("Member not found.")
+    m = db.get(WorkspaceMember, (ws.id, uid))
+    if m is None:
+        raise NotFound("Member not found.")
+    return m
+
+
+def change_workspace_role(db: Session, actor: Actor, workspace_id: Any, user_id: Any, role: str) -> dict:
+    """Owners manage owners and admins. Admins can't change roles at all (they can remove
+    members). The last owner can't be demoted."""
+    if role not in WS_RANK:
+        raise Invalid("Role must be owner, admin or member.")
+    ws, _ = _ws_membership(db, actor, workspace_id, "owner", lock=True)
+    m = _target_ws_member(db, ws, user_id)
+    if m.role == "owner" and role != "owner" and _owner_count(db, ws.id) <= 1:
+        raise Conflict("A workspace must keep at least one owner. Make someone else an owner first.")
+    old, m.role = m.role, role
+    db.flush()
+    if WS_RANK[role] < WS_RANK["admin"] <= WS_RANK[old]:
+        _revoke_lost_access(db, ws.id, m.user_id)
+    return {"user_id": str(m.user_id), "role": m.role}
+
+
+def _revoke_lost_access(db: Session, workspace_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    """After someone loses a workspace role, revoke their access tokens and OAuth grants for
+    every project in the workspace they can no longer open. Sessions are per person and stay."""
+    now = utcnow()
+    pids = db.scalars(select(Project.id).where(Project.workspace_id == workspace_id)).all()
+    lost = [pid for pid in pids if effective_role(db, pid, user_id) is None]
+    if not lost:
+        return
+    db.execute(
+        update(AuthToken)
+        .where(AuthToken.user_id == user_id, AuthToken.kind == "access", AuthToken.project_id.in_(lost), AuthToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    db.execute(
+        update(OAuthRefreshToken)
+        .where(OAuthRefreshToken.user_id == user_id, OAuthRefreshToken.project_id.in_(lost), OAuthRefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    db.execute(
+        EditingClaim.__table__.delete().where(EditingClaim.user_id == user_id, EditingClaim.project_id.in_(lost))
+    )
+
+
+def remove_workspace_member(db: Session, actor: Actor, workspace_id: Any, user_id: Any) -> dict:
+    """Anyone may leave. Admins may remove members; owners may remove anyone. The last owner
+    can't leave or be removed. Removal takes the person off every project in the workspace and
+    revokes their tokens and OAuth grants for those projects, in the same transaction."""
+    ws, my_role = _ws_membership(db, actor, workspace_id, "member", lock=True)
+    m = _target_ws_member(db, ws, user_id)
+    is_self = m.user_id == actor.user.id
+    if not is_self:
+        if my_role == "member":
+            raise Forbidden("Only workspace owners and admins can do this.")
+        if my_role == "admin" and m.role != "member":
+            raise Forbidden("Only workspace owners can remove owners or admins.")
+    if m.role == "owner" and _owner_count(db, ws.id) <= 1:
+        raise Conflict("A workspace must keep at least one owner. Make someone else an owner first.")
+    db.delete(m)
+    db.flush()
+    pids = db.scalars(select(Project.id).where(Project.workspace_id == ws.id)).all()
+    removed = 0
+    for pid in pids:
+        pm = db.get(ProjectMember, (pid, m.user_id))
+        if pm is not None:
+            db.delete(pm)
+            removed += 1
+            project = db.scalar(select(Project).where(Project.id == pid).with_for_update())
+            _bump(db, project, actor, "member.removed", "user", m.user_id, "A member was removed with the workspace")
+    db.flush()
+    _revoke_lost_access(db, ws.id, m.user_id)
+    return {"removed_from_projects": removed}
+
+
+# ---------------------------------------------------------------- project members (S6)
+
+
+def _target_project_member(db: Session, project: Project, user_id: Any) -> ProjectMember:
+    try:
+        uid = uuid.UUID(str(user_id))
+    except (ValueError, TypeError):
+        raise NotFound("Member not found.")
+    m = db.get(ProjectMember, (project.id, uid))
+    if m is None:
+        raise NotFound("Member not found.")
+    return m
+
+
+def _project_owner_count(db: Session, project_id: uuid.UUID) -> int:
+    return db.scalar(
+        select(func.count()).select_from(ProjectMember).where(ProjectMember.project_id == project_id, ProjectMember.role == "owner")
+    )
+
+
+def add_project_member(db: Session, actor: Actor, project_id: Any, user_id: Any, role: str) -> dict:
+    """Project owners (including workspace admins) can add people who are already in the
+    project's workspace, without an invite link."""
+    if role not in ROLE_RANK:
+        raise Invalid("Role must be owner, editor or viewer.")
+    project, _ = _membership(db, actor, project_id, "owner", lock=True)
+    try:
+        uid = uuid.UUID(str(user_id))
+    except (ValueError, TypeError):
+        raise NotFound("That person isn't in this project's workspace.")
+    if db.get(WorkspaceMember, (project.workspace_id, uid)) is None:
+        raise NotFound("That person isn't in this project's workspace.")
+    m = db.get(ProjectMember, (project.id, uid))
+    if m is None:
+        db.add(ProjectMember(project_id=project.id, user_id=uid, role=role))
+    else:
+        m.role = role
+    db.flush()
+    _bump(db, project, actor, "member.joined", "user", uid, f"{db.get(User, uid).display_name} added as {role}")
+    return {"user_id": str(uid), "role": role}
+
+
+def change_project_role(db: Session, actor: Actor, project_id: Any, user_id: Any, role: str) -> dict:
+    if role not in ROLE_RANK:
+        raise Invalid("Role must be owner, editor or viewer.")
+    project, _ = _membership(db, actor, project_id, "owner", lock=True)
+    m = _target_project_member(db, project, user_id)
+    if m.role == "owner" and role != "owner" and _project_owner_count(db, project.id) <= 1:
+        raise Conflict("A project must keep at least one owner. Make someone else an owner first.")
+    m.role = role
+    db.flush()
+    _bump(db, project, actor, "member.role_changed", "user", m.user_id, f"{db.get(User, m.user_id).display_name} is now {role}")
+    return {"user_id": str(m.user_id), "role": role}
+
+
+def remove_project_member(db: Session, actor: Actor, project_id: Any, user_id: Any) -> dict:
+    """Owners remove anyone; anyone may leave. The last project owner can't be removed.
+    The removed person's tokens and OAuth grants for this project are revoked at once, unless
+    they still have access as a workspace owner or admin."""
+    pid = _uuid(project_id, "project")
+    is_self = str(user_id) == str(actor.user.id)
+    project, _ = _membership(db, actor, pid, "read" if is_self else "owner", lock=True)
+    if is_self and not actor.is_person_session:
+        raise Forbidden("This needs a signed-in person.")
+    m = _target_project_member(db, project, user_id)
+    if m.role == "owner" and _project_owner_count(db, project.id) <= 1:
+        raise Conflict("A project must keep at least one owner. Make someone else an owner first.")
+    db.delete(m)
+    db.flush()
+    _bump(db, project, actor, "member.removed", "user", m.user_id, f"{db.get(User, m.user_id).display_name} was removed")
+    still = effective_role(db, project.id, m.user_id)
+    if still is None:
+        now = utcnow()
+        db.execute(
+            update(AuthToken)
+            .where(AuthToken.user_id == m.user_id, AuthToken.kind == "access", AuthToken.project_id == project.id, AuthToken.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
+        db.execute(
+            update(OAuthRefreshToken)
+            .where(OAuthRefreshToken.user_id == m.user_id, OAuthRefreshToken.project_id == project.id, OAuthRefreshToken.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
+        db.execute(EditingClaim.__table__.delete().where(EditingClaim.user_id == m.user_id, EditingClaim.project_id == project.id))
+    return {"user_id": str(m.user_id), "still_has_access_via_workspace": still is not None}

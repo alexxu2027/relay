@@ -70,10 +70,48 @@ class AuthToken(Base):
     )
 
 
+class Workspace(Base):
+    """A team. Every project belongs to exactly one workspace. Each person gets a personal
+    workspace at sign-up (S6)."""
+
+    __tablename__ = "workspaces"
+    id: Mapped[uuid.UUID] = mapped_column(ID, primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(200))
+    personal: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+
+
+class WorkspaceMember(Base):
+    """owner and admin act as project owner on every project in the workspace.
+    member sees the project list only and needs a project role to see contents."""
+
+    __tablename__ = "workspace_members"
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    role: Mapped[str] = mapped_column(String(10))
+    joined_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (CheckConstraint("role in ('owner','admin','member')", name="ck_workspace_role"),)
+
+
+class WorkspaceInvite(Base):
+    __tablename__ = "workspace_invites"
+    id: Mapped[uuid.UUID] = mapped_column(ID, primary_key=True, default=new_id)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    role: Mapped[str] = mapped_column(String(10))
+    created_by: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(TS)
+    used_at: Mapped[datetime | None] = mapped_column(TS)
+    used_by: Mapped[uuid.UUID | None] = mapped_column(ID, ForeignKey("users.id"))
+    __table_args__ = (CheckConstraint("role in ('admin','member')", name="ck_workspace_invite_role"),)
+
+
 class Project(Base):
     __tablename__ = "projects"
     id: Mapped[uuid.UUID] = mapped_column(ID, primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(200))
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("workspaces.id"), index=True)
     owner_id: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("users.id"))
     revision: Mapped[int] = mapped_column(BigInteger, default=0)
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)

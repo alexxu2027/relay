@@ -133,6 +133,36 @@
   <div style="flex:0 0 auto"><button type="submit">Create token</button></div>
 </form>
 
+<h2>Members</h2>
+<div class="scroll"><table>
+  <tr><th>Name</th><th>Role</th><th></th></tr>
+  {% for m in state.members %}
+  <tr><td>{{ m.name }}{% if m.user_id == user.id|string %} (you){% endif %}</td>
+    <td>{% if is_owner %}
+      <form method="post" action="/p/{{ state.project_id }}/members/{{ m.user_id }}/role" class="row">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <select name="role">{% for r in ("owner", "editor", "viewer") %}<option value="{{ r }}" {% if r == m.role %}selected{% endif %}>{{ r }}</option>{% endfor %}</select>
+        <button class="secondary" type="submit">Change</button>
+      </form>
+    {% else %}{{ m.role }}{% endif %}</td>
+    <td>{% if is_owner or m.user_id == user.id|string %}
+      <form method="post" action="/p/{{ state.project_id }}/members/{{ m.user_id }}/remove">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="secondary" type="submit">{% if m.user_id == user.id|string %}Leave{% else %}Remove{% endif %}</button>
+      </form>{% endif %}</td></tr>
+  {% endfor %}
+</table></div>
+<p class="muted">Workspace owners and admins can also open this project. <a href="/w/{{ state.workspace_id }}">Workspace page</a></p>
+
+{% if is_owner and addable %}
+<form method="post" action="/p/{{ state.project_id }}/members/add" class="row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Add from the workspace<br><select name="user_id">{% for m in addable %}<option value="{{ m.user_id }}">{{ m.name }}</option>{% endfor %}</select></label>
+  <label>Role<br><select name="role"><option value="editor">Editor</option><option value="viewer">Viewer</option><option value="owner">Owner</option></select></label>
+  <div style="flex:0 0 auto"><button type="submit">Add</button></div>
+</form>
+{% endif %}
+
 {% if is_owner %}
 <h2>Invite someone</h2>
 <form method="post" action="/p/{{ state.project_id }}/invite" class="row">

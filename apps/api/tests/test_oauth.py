@@ -243,3 +243,25 @@ def test_unregistered_redirect_uri_is_refused(base):
         "code_challenge": challenge, "code_challenge_method": "S256", "state": "s",
     })
     assert r.status_code == 400
+
+
+def test_workspace_admin_connects_and_refresh_stops_after_demotion(base, team, make_user):
+    """S6: a workspace admin with no project row can approve OAuth for the project and refresh;
+    once demoted to member, the grant is revoked and refresh fails."""
+    alice, bob, _, _, _ = team
+    adam = make_user("Adam")
+    wid = alice.post("/v1/workspaces", json={"name": "Team"}).json()["workspace_id"]
+    tok = alice.post(f"/v1/workspaces/{wid}/invites", json={"role": "admin"}).json()["token"]
+    assert adam.post(f"/v1/workspace-invites/{tok}/accept").status_code == 200
+    pid = alice.post("/v1/projects", json={"name": "Team deal", "workspace_id": wid}).json()["project_id"]
+    client_id, _, _, t = full_flow(base, adam, pid)
+    r = httpx.post(f"{base}/token", data={"grant_type": "refresh_token", "refresh_token": t["refresh_token"], "client_id": client_id})
+    assert r.status_code == 200, r.text
+    new = r.json()
+    adam_id = adam.get("/v1/me").json()["user_id"]
+    assert alice.post(f"/v1/workspaces/{wid}/members/{adam_id}/role", json={"role": "member"}).status_code == 200
+    r = httpx.post(f"{base}/token", data={"grant_type": "refresh_token", "refresh_token": new["refresh_token"], "client_id": client_id})
+    assert r.status_code == 400
+    old = httpx.post(f"{base}/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                     headers={"Authorization": f"Bearer {new['access_token']}", "Accept": "application/json, text/event-stream"})
+    assert old.status_code == 401

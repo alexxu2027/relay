@@ -127,12 +127,13 @@ def revoke_token(token_id: str, actor: svc.Actor = Depends(get_actor), db: Sessi
 
 class ProjectIn(BaseModel):
     name: str
+    workspace_id: str | None = None
 
 
 @router.post("/projects", status_code=201)
 def create_project(body: ProjectIn, request: Request, actor: svc.Actor = Depends(get_actor), db: Session = DB):
-    p = svc.create_project(db, actor, body.name, request.app.state.settings.max_projects_per_user)
-    return {"project_id": str(p.id), "name": p.name, "revision": p.revision}
+    p = svc.create_project(db, actor, body.name, request.app.state.settings.max_projects_per_user, body.workspace_id)
+    return {"project_id": str(p.id), "name": p.name, "revision": p.revision, "workspace_id": str(p.workspace_id)}
 
 
 @router.get("/projects")
@@ -159,6 +160,84 @@ def create_invite(project_id: str, body: InviteIn, request: Request, actor: svc.
 @router.post("/invites/{token}/accept")
 def accept_invite(token: str, actor: svc.Actor = Depends(get_actor), db: Session = DB):
     return svc.accept_invite(db, actor, token)
+
+
+class MemberIn(BaseModel):
+    user_id: str
+    role: str
+
+
+class RoleIn(BaseModel):
+    role: str
+
+
+@router.post("/projects/{project_id}/members", status_code=201)
+def add_project_member(project_id: str, body: MemberIn, actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    return svc.add_project_member(db, actor, project_id, body.user_id, body.role)
+
+
+@router.post("/projects/{project_id}/members/{user_id}/role")
+def change_project_role(project_id: str, user_id: str, body: RoleIn, actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    return svc.change_project_role(db, actor, project_id, user_id, body.role)
+
+
+@router.post("/projects/{project_id}/members/{user_id}/remove")
+def remove_project_member(project_id: str, user_id: str, actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    return svc.remove_project_member(db, actor, project_id, user_id)
+
+
+# ---------------------------------------------------------------- workspaces
+
+
+class WorkspaceIn(BaseModel):
+    name: str
+
+
+class WorkspaceInviteIn(BaseModel):
+    role: str = "member"
+
+
+@router.post("/workspaces", status_code=201)
+def create_workspace(body: WorkspaceIn, actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    ws = svc.create_workspace(db, actor, body.name)
+    return {"workspace_id": str(ws.id), "name": ws.name}
+
+
+@router.get("/workspaces")
+def list_workspaces(actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    return {"workspaces": svc.list_workspaces(db, actor)}
+
+
+@router.get("/workspaces/{workspace_id}")
+def get_workspace(workspace_id: str, actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    return svc.get_workspace(db, actor, workspace_id)
+
+
+@router.post("/workspaces/{workspace_id}/rename")
+def rename_workspace(workspace_id: str, body: WorkspaceIn, actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    return svc.rename_workspace(db, actor, workspace_id, body.name)
+
+
+@router.post("/workspaces/{workspace_id}/invites", status_code=201)
+def create_workspace_invite(workspace_id: str, body: WorkspaceInviteIn, request: Request, actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    s = request.app.state.settings
+    raw, inv = svc.create_workspace_invite(db, actor, workspace_id, body.role, s.invite_hours)
+    return {"invite_url": f"{s.base_url}/workspace-invite/{raw}", "token": raw, "role": inv.role, "expires_at": svc._iso(inv.expires_at)}
+
+
+@router.post("/workspace-invites/{token}/accept")
+def accept_workspace_invite(token: str, actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    return svc.accept_workspace_invite(db, actor, token)
+
+
+@router.post("/workspaces/{workspace_id}/members/{user_id}/role")
+def change_workspace_role(workspace_id: str, user_id: str, body: RoleIn, actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    return svc.change_workspace_role(db, actor, workspace_id, user_id, body.role)
+
+
+@router.post("/workspaces/{workspace_id}/members/{user_id}/remove")
+def remove_workspace_member(workspace_id: str, user_id: str, actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    return svc.remove_workspace_member(db, actor, workspace_id, user_id)
 
 
 # ---------------------------------------------------------------- files

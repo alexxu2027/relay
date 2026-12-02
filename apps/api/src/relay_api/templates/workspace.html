@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}{{ ws.name }} - Relay{% endblock %}
+{% block content %}
+{% set admin = ws.your_role in ("owner", "admin") %}
+{% set owner = ws.your_role == "owner" %}
+<h1>{{ ws.name }}</h1>
+<p class="muted">Workspace{% if ws.personal %} (personal){% endif %} · you are {{ ws.your_role }}</p>
+
+{% if new_invite %}
+<div class="card"><strong>Workspace invite link (single use, expires in {{ invite_hours }} hours):</strong>
+  <div class="secret"><code>{{ new_invite }}</code></div></div>
+{% endif %}
+
+<h2>Projects</h2>
+{% if ws.projects %}
+<div class="scroll"><table>
+  <tr><th>Project</th><th>Your role</th></tr>
+  {% for p in ws.projects %}
+  <tr><td>{% if p.your_role %}<a href="/p/{{ p.project_id }}">{{ p.name }}</a>{% else %}{{ p.name }}{% endif %}</td>
+    <td>{{ p.your_role or "not a member (ask an admin to add you)" }}</td></tr>
+  {% endfor %}
+</table></div>
+{% else %}
+<p class="muted">No projects in this workspace yet.</p>
+{% endif %}
+
+<h2>People</h2>
+<div class="scroll"><table>
+  <tr><th>Name</th><th>Role</th><th></th></tr>
+  {% for m in ws.members %}
+  <tr><td>{{ m.name }}{% if m.user_id == user.id|string %} (you){% endif %}</td>
+    <td>{% if owner %}
+      <form method="post" action="/w/{{ ws.workspace_id }}/members/{{ m.user_id }}/role" class="row">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <select name="role">{% for r in ("owner", "admin", "member") %}<option value="{{ r }}" {% if r == m.role %}selected{% endif %}>{{ r }}</option>{% endfor %}</select>
+        <button class="secondary" type="submit">Change</button>
+      </form>
+    {% else %}{{ m.role }}{% endif %}</td>
+    <td>{% if m.user_id == user.id|string or owner or (admin and m.role == "member") %}
+      <form method="post" action="/w/{{ ws.workspace_id }}/members/{{ m.user_id }}/remove">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="secondary" type="submit">{% if m.user_id == user.id|string %}Leave{% else %}Remove{% endif %}</button>
+      </form>{% endif %}</td></tr>
+  {% endfor %}
+</table></div>
+<p class="muted">Removing someone takes them off every project in this workspace and switches off their AI connections and tokens for those projects.</p>
+
+{% if admin %}
+<h2>Invite someone</h2>
+<form method="post" action="/w/{{ ws.workspace_id }}/invite" class="row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Role<br><select name="role"><option value="member">Member (sees the project list)</option>{% if owner %}<option value="admin">Admin (opens and manages every project)</option>{% endif %}</select></label>
+  <div style="flex:0 0 auto"><button type="submit">Create invite link</button></div>
+</form>
+
+<h2>Rename</h2>
+<form method="post" action="/w/{{ ws.workspace_id }}/rename" class="row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Name<br><input type="text" name="name" value="{{ ws.name }}" required maxlength="200"></label>
+  <div style="flex:0 0 auto"><button type="submit">Save</button></div>
+</form>
+{% endif %}
+{% endblock %}

@@ -139,17 +139,21 @@ def home(request: Request, db: Session = DB):
     actor = _actor(request, db)
     if actor is None:
         return RedirectResponse("/login", status_code=303)
-    return _render(request, "home.html", {"user": actor.user, "projects": svc.list_projects(db, actor)})
+    return _render(
+        request,
+        "home.html",
+        {"user": actor.user, "projects": svc.list_projects(db, actor), "workspaces": svc.list_workspaces(db, actor)},
+    )
 
 
 @router.post("/projects")
-def create_project(request: Request, name: str = Form(...), csrf: str = Form(""), db: Session = DB):
+def create_project(request: Request, name: str = Form(...), workspace_id: str = Form(""), csrf: str = Form(""), db: Session = DB):
     actor = _actor(request, db)
     if actor is None:
         return RedirectResponse("/login", status_code=303)
     try:
         _check_csrf(request, csrf)
-        p = svc.create_project(db, actor, name, request.app.state.settings.max_projects_per_user)
+        p = svc.create_project(db, actor, name, request.app.state.settings.max_projects_per_user, workspace_id or None)
         return _back(f"/p/{p.id}", msg="Project created.")
     except AppError as e:
         db.rollback()
@@ -159,6 +163,13 @@ def create_project(request: Request, name: str = Form(...), csrf: str = Form("")
 def _project_page(request: Request, db: Session, actor: svc.Actor, project_id: str, extra: dict | None = None):
     state = svc.get_state(db, actor, project_id)
     ctx = svc.get_context(db, actor, project_id, include_drafts=False)
+    addable = []
+    if state["your_role"] == "owner":
+        try:
+            in_project = {m["user_id"] for m in state["members"]}
+            addable = [m for m in svc.get_workspace(db, actor, state["workspace_id"])["members"] if m["user_id"] not in in_project]
+        except AppError:
+            addable = []  # a guest owner who isn't in the workspace can still use invite links
     items = svc.list_log(db, actor, project_id)
     return _render(
         request,
@@ -174,6 +185,7 @@ def _project_page(request: Request, db: Session, actor: svc.Actor, project_id: s
             "can_write": state["your_role"] in ("owner", "editor"),
             "is_owner": state["your_role"] == "owner",
             "base_url": request.app.state.settings.base_url,
+            "addable": addable,
             **(extra or {}),
         },
     )
@@ -311,6 +323,131 @@ def new_token(
 @router.post("/p/{project_id}/tokens/{token_id}/revoke")
 def revoke_token(project_id: str, token_id: str, request: Request, csrf: str = Form(""), db: Session = DB):
     return _post(request, db, project_id, csrf, lambda a: svc.revoke_access_token(db, a, token_id), "Token revoked.")
+
+
+@router.post("/p/{project_id}/members/add")
+def add_member(project_id: str, request: Request, user_id: str = Form(...), role: str = Form("editor"), csrf: str = Form(""), db: Session = DB):
+    return _post(request, db, project_id, csrf, lambda a: svc.add_project_member(db, a, project_id, user_id, role), "Member added.")
+
+
+@router.post("/p/{project_id}/members/{user_id}/role")
+def member_role(project_id: str, user_id: str, request: Request, role: str = Form(...), csrf: str = Form(""), db: Session = DB):
+    return _post(request, db, project_id, csrf, lambda a: svc.change_project_role(db, a, project_id, user_id, role), "Role changed.")
+
+
+@router.post("/p/{project_id}/members/{user_id}/remove")
+def member_remove(project_id: str, user_id: str, request: Request, csrf: str = Form(""), db: Session = DB):
+    def do(actor):
+        svc.remove_project_member(db, actor, project_id, user_id)
+        if user_id == str(actor.user.id):
+            return _back("/", msg="You left the project.")
+        return None
+
+    return _post(request, db, project_id, csrf, do, "Member removed.")
+
+
+# ---------------------------------------------------------------- workspaces (S6)
+
+
+def _ws_post(request: Request, db: Session, workspace_id: str, csrf: str, fn, ok: str):
+    actor = _actor(request, db)
+    if actor is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        _check_csrf(request, csrf)
+        result = fn(actor)
+        if isinstance(result, Response):
+            return result
+        return _back(f"/w/{workspace_id}", msg=ok)
+    except AppError as e:
+        db.rollback()
+        return _back(f"/w/{quote(workspace_id)}" if e.status != 404 else "/", err=e.message)
+
+
+def _workspace_page(request: Request, db: Session, actor: svc.Actor, workspace_id: str, extra: dict | None = None):
+    ws = svc.get_workspace(db, actor, workspace_id)
+    return _render(request, "workspace.html", {"user": actor.user, "ws": ws, "invite_hours": request.app.state.settings.invite_hours, **(extra or {})})
+
+
+@router.get("/w/{workspace_id}", response_class=HTMLResponse)
+def workspace_page(workspace_id: str, request: Request, db: Session = DB):
+    actor = _actor(request, db)
+    if actor is None:
+        return RedirectResponse(f"/login?next=/w/{quote(workspace_id)}", status_code=303)
+    try:
+        return _workspace_page(request, db, actor, workspace_id)
+    except AppError as e:
+        return _render(request, "error.html", {"user": actor.user, "message": e.message}, status=e.status)
+
+
+@router.post("/workspaces")
+def workspace_create(request: Request, name: str = Form(...), csrf: str = Form(""), db: Session = DB):
+    actor = _actor(request, db)
+    if actor is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        _check_csrf(request, csrf)
+        ws = svc.create_workspace(db, actor, name)
+        return _back(f"/w/{ws.id}", msg="Workspace created.")
+    except AppError as e:
+        db.rollback()
+        return _back("/", err=e.message)
+
+
+@router.post("/w/{workspace_id}/rename")
+def workspace_rename(workspace_id: str, request: Request, name: str = Form(...), csrf: str = Form(""), db: Session = DB):
+    return _ws_post(request, db, workspace_id, csrf, lambda a: svc.rename_workspace(db, a, workspace_id, name), "Renamed.")
+
+
+@router.post("/w/{workspace_id}/invite")
+def workspace_invite(workspace_id: str, request: Request, role: str = Form("member"), csrf: str = Form(""), db: Session = DB):
+    s = request.app.state.settings
+
+    def do(actor):
+        raw, _ = svc.create_workspace_invite(db, actor, workspace_id, role, s.invite_hours)
+        return _workspace_page(request, db, actor, workspace_id, {"new_invite": f"{s.base_url}/workspace-invite/{raw}"})
+
+    return _ws_post(request, db, workspace_id, csrf, do, "")
+
+
+@router.post("/w/{workspace_id}/members/{user_id}/role")
+def workspace_role(workspace_id: str, user_id: str, request: Request, role: str = Form(...), csrf: str = Form(""), db: Session = DB):
+    return _ws_post(request, db, workspace_id, csrf, lambda a: svc.change_workspace_role(db, a, workspace_id, user_id, role), "Role changed.")
+
+
+@router.post("/w/{workspace_id}/members/{user_id}/remove")
+def workspace_remove(workspace_id: str, user_id: str, request: Request, csrf: str = Form(""), db: Session = DB):
+    def do(actor):
+        svc.remove_workspace_member(db, actor, workspace_id, user_id)
+        if user_id == str(actor.user.id):
+            return _back("/", msg="You left the workspace.")
+        return None
+
+    return _ws_post(request, db, workspace_id, csrf, do, "Member removed.")
+
+
+@router.get("/workspace-invite/{token}", response_class=HTMLResponse)
+def workspace_invite_page(token: str, request: Request, db: Session = DB):
+    actor = _actor(request, db)
+    try:
+        preview = svc.workspace_invite_preview(db, token)
+    except AppError as e:
+        return _render(request, "error.html", {"user": actor.user if actor else None, "message": e.message}, status=404)
+    return _render(request, "workspace_invite.html", {"user": actor.user if actor else None, "preview": preview, "token": token})
+
+
+@router.post("/workspace-invite/{token}")
+def workspace_invite_accept(token: str, request: Request, csrf: str = Form(""), db: Session = DB):
+    actor = _actor(request, db)
+    if actor is None:
+        return RedirectResponse(f"/login?next=/workspace-invite/{quote(token)}", status_code=303)
+    try:
+        _check_csrf(request, csrf)
+        r = svc.accept_workspace_invite(db, actor, token)
+        return _back(f"/w/{r['workspace_id']}", msg=f"You joined {r['name']} as {r['role']}.")
+    except AppError as e:
+        db.rollback()
+        return _render(request, "error.html", {"user": actor.user, "message": e.message}, status=e.status)
 
 
 # ---------------------------------------------------------------- OAuth consent (C6)

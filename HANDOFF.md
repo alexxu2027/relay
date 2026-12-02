@@ -57,7 +57,16 @@ Plan: `docs/build-plan-scale.md` (S1 to S7, approved by the owner with S6 worksp
   - Accepted limits: the counters are in memory (per process, reset on restart). The email lock can be used to lock someone out for 15 minutes on purpose (ISSUES L4).
 - **S4 backups and restore: done.** `relay_api/backup.py` and `relay-admin backup | verify-backup | restore`. It uses its own format (JSON lines per table plus stored files plus a manifest of hashes) rather than pg_dump, because pg_dump must match the server version and doesn't cover files. Rows are read in one consistent snapshot. Restore checks everything before writing, refuses a non-empty database unless told to wipe, creates the schema at the backup's version, and resets auto-numbering. Tests: an exact round trip of a realistic project (non-ASCII, JSON fields, OAuth rows) and the app working afterwards (logins, downloads, version and log numbering, old tokens, idempotent replays); 11 kinds of damaged or mismatched backup each refused with nothing written; backups taken during constant uploads are always consistent; local-to-S3 restore. 214 tests pass.
 - **S5 monitoring basics: done.** `relay_api/monitoring.py`. One log line per request (text or JSON) with no headers, cookies, query strings or bodies, and SQL errors hide their values. Unexpected crashes return a clean `500 internal` with a request id that matches the logged trace. `/ready` names which of database or storage failed. `/v1/admin/stats` is hidden unless `RELAY_ADMIN_TOKEN` is set and sent. Tests plant a secret in a bearer header, a cookie, the query string, a password and a file, then check that none of them appears in any log record. 227 tests pass.
-- **Next: S6 workspaces.**
+- **S6 workspaces: done.** New tables `workspaces`, `workspace_members` and `workspace_invites`; every project now has a `workspace_id`. The migration `a6c1d2e3f4b5` gives each existing user a personal workspace and moves their projects into it, so nobody's access changes (tested on a populated pre-S6 database, downgrade included).
+  - Rules, all in `services.effective_role` and `_membership`: workspace owners and admins act as project owner on every project in the workspace. Members see project names only. Access tokens stay scoped to one project. Project invite links still let outside guests in.
+  - Removing someone from a workspace takes them off its projects and revokes their access tokens, OAuth grants and editing markers there, in one transaction. Their other projects are untouched. Demoting an admin revokes tokens only for projects they can no longer open.
+  - A workspace and a project each always keep at least one owner. Concurrent step-downs are tested: exactly one wins.
+  - Admins can remove members and invite members, but only owners manage owners and admins.
+  - New: project owners can add workspace members directly, change project roles and remove members, and anyone can leave.
+  - Pages: workspaces on the home page, a workspace page (people, roles, invite link, rename) and a Members section on the project page. The MCP `list_projects` now includes the workspace name.
+  - OAuth refresh uses the same access rule (a workspace admin can connect; after demotion, refresh fails).
+  - 250 tests pass.
+- **Next: S7 security review pass.**
 
 ## Next (needs people)
 

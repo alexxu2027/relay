@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="max-width:520px;margin:24px auto;">
+  <h1>Join {{ preview.workspace_name }}</h1>
+  <p>{{ preview.invited_by }} invited you to this workspace as <strong>{{ preview.role }}</strong>.</p>
+  {% if user %}
+  <form method="post" action="/workspace-invite/{{ token }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">Join workspace</button>
+  </form>
+  {% else %}
+  <p><a class="btn" href="/signup?next=/workspace-invite/{{ token }}">Create an account</a> or <a href="/login?next=/workspace-invite/{{ token }}">log in</a> to join.</p>
+  {% endif %}
+</div>
+{% endblock %}
