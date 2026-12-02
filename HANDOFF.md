@@ -52,7 +52,8 @@ Read this first. Update it last. Applies to any person or AI working on this rep
 Plan: `docs/build-plan-scale.md` (S1 to S7, approved by the owner with S6 workspaces in). Settings: `docs/configuration.md`.
 
 - **S1 cloud file storage: done.** `apps/api/src/relay_api/storage.py` has `LocalStorage` and `S3Storage` behind one interface, picked by `RELAY_STORAGE`. Keys must match content; every read re-checks the hash. Missing objects give `500 file_unavailable`, damaged or unreachable storage gives `503 storage_unavailable`, and `/ready` checks storage. Tests run the same suite on both backends, with S3 against `moto` as a real local HTTP server (dev only, no Docker). The whole app is also exercised on S3. 152 tests pass.
-- **Next: S2 cleanup job.**
+- **S2 cleanup job: done.** `relay_api/maintenance.py` deletes dead short-lived rows with grace periods (listed in `docs/configuration.md`) and never touches history. It runs every `RELAY_CLEANUP_MINUTES` in a background thread started with the app (failures are logged, not fatal), or by hand with `uv run relay-admin cleanup [--dry-run]`. Tests pin exact cutoffs, live-row safety, the access-token-with-live-refresh-token case, dry run, repeat runs and timer failure. Resolves ISSUES U8.
+- **Next: S3 rate limits and quotas.**
 
 ## Next (needs people)
 

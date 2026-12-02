@@ -36,6 +36,7 @@ class Settings:
     s3_endpoint: str = ""
     s3_region: str = ""
     s3_prefix: str = ""
+    cleanup_minutes: int = 60
 
 
 def load_settings() -> Settings:
@@ -54,4 +55,5 @@ def load_settings() -> Settings:
         s3_endpoint=os.environ.get("RELAY_S3_ENDPOINT", ""),
         s3_region=os.environ.get("RELAY_S3_REGION", ""),
         s3_prefix=os.environ.get("RELAY_S3_PREFIX", ""),
+        cleanup_minutes=int(os.environ.get("RELAY_CLEANUP_MINUTES", "60")),
     )

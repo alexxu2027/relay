@@ -88,6 +88,12 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     from .mcp_server import attach
 
+    from .maintenance import CleanupTimer
+
+    app.state.cleanup = CleanupTimer(app.state.transaction, settings.cleanup_minutes)
+    app.router.on_startup.append(app.state.cleanup.start)
+    app.router.on_shutdown.append(app.state.cleanup.stop)
+
     attach(app)  # mounted last so it only receives /mcp and OAuth metadata paths
     return app
 

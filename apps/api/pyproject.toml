@@ -21,6 +21,7 @@ relay-artifacts = { workspace = true }
 
 [project.scripts]
 relay-api = "relay_api.main:run"
+relay-admin = "relay_api.admin:main"
 
 [build-system]
 requires = ["hatchling"]

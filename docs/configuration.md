@@ -27,3 +27,11 @@ All settings are environment variables. During local development they can also g
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | none | S3 credentials (for R2, an R2 API token's key pair). |
 
 Files are stored under their SHA-256 hash and checked against it on every read. A missing file returns `500 file_unavailable`; damaged data or an unreachable store returns `503 storage_unavailable`. `/ready` checks storage too.
+
+## Cleanup (S2)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `RELAY_CLEANUP_MINUTES` | `60` | How often the app deletes expired logins, codes, invites and markers. `0` turns the timer off. |
+
+Run it by hand with `uv run relay-admin cleanup` (add `--dry-run` to only count). It deletes: OAuth requests past expiry; OAuth codes 1 day after expiry or use; refresh tokens, sessions and access tokens 7 days after expiry or revocation (an access token still linked to a live refresh token is kept); invites 30 days after expiry or use; expired editing claims; repeat-request records older than 30 days. It never deletes users, projects, file versions, log items, events or receipts.

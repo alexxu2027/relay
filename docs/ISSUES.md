@@ -13,7 +13,6 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 - **U3. Origin and Host headers from AI hosts.** The test server rejects unknown Host headers and unknown Origin headers (DNS-rebinding protection). If a host sends an Origin other than `https://claude.ai` or `https://chatgpt.com`, connection may fail. If so, record the header and adjust `allowed_origins`.
 - **U4. OAuth compatibility (spec G0-03). Built in C6; host compatibility untested.** `/mcp` now supports the full flow, implemented with the MCP SDK's provider interface: discovery, dynamic client registration, PKCE, a consent page that picks one project, 1-hour access tokens, rotating 30-day refresh tokens, and revocation. 11 tests drive it the way a host would. Still unknown: whether Claude's "Register automatically" or "Use Claude's published identity" options complete it. Live test needed.
 - **U7. SDK revocation quirk.** The MCP SDK's `/revoke` request model requires a `client_secret` field even for public clients. A host that omits it gets a 400 when revoking. Revocation from the project page always works. Check upstream before relying on host-initiated revocation.
-- **U8. Housekeeping.** Expired OAuth requests, codes and hourly access-token rows are not cleaned up yet. That's harmless for the pilot, but add a periodic cleanup before scale.
 - **U6. Real connector with a header token (C4).** The app's `/mcp` connector accepts project-scoped access tokens as `Authorization: Bearer`. It is tested with the MCP SDK client. Claude's "No sign in" plus request-header option is documented but not yet tried live. Next live session: run the real app through the tunnel and add the connector with the header.
 - **U5. Second AI.** Whether any free-plan non-Claude assistant accepts a custom MCP connector. Checklist Part D.
 
@@ -31,4 +30,4 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 
 ## Resolved
 
-(none yet)
+- **U8. Housekeeping.** Resolved 2026-12-02 by S2: `relay_api/maintenance.py`, run every hour by the app or by `relay-admin cleanup`.
