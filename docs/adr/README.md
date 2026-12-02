@@ -11,3 +11,4 @@ Each record states the decision, why it was made, and what would make us revisit
 | [0013](0013-connection-test-server.md) | Connection-test server: no login, secret URL, fake data | Accepted 2026-11-30 |
 | [0014](0014-public-repo.md) | Public repository; GTM document kept out | Accepted 2026-11-30 |
 | [0015-0019](0015-0019-milestone-1-implementation.md) | Simple login; token-then-OAuth connector auth; server-rendered pages; project as isolation boundary; in-request change checks | Accepted 2026-11-30 |
+| [0020-0024](0020-0024-scale-up.md) | S3-compatible storage; own backup format; in-memory rate limits; workspaces above projects (updates 0018); lock order for write access checks | Accepted 2026-12-02 |

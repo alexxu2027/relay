@@ -22,6 +22,7 @@ from .models import (
     OAuthCode,
     OAuthPending,
     OAuthRefreshToken,
+    WorkspaceInvite,
     utcnow,
 )
 
@@ -61,6 +62,11 @@ def _rules(now: datetime):
             ),
         ),
         ("invites", Invite, or_(Invite.expires_at < now - INVITE_GRACE, Invite.used_at < now - INVITE_GRACE)),
+        (
+            "workspace_invites",
+            WorkspaceInvite,
+            or_(WorkspaceInvite.expires_at < now - INVITE_GRACE, WorkspaceInvite.used_at < now - INVITE_GRACE),
+        ),
         ("editing_claims", EditingClaim, EditingClaim.expires_at < now),
         ("idempotency_keys", IdempotencyRecord, IdempotencyRecord.created_at < now - IDEMPOTENCY_KEEP),
     ]

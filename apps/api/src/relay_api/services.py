@@ -224,15 +224,29 @@ def _membership(db: Session, actor: Actor, project_id: Any, need: str, lock: boo
     pid = _uuid(project_id, "project")
     if actor.token.kind == "access" and actor.token.project_id != pid:
         raise NotFound(PROJECT_NOT_FOUND)
-    role = effective_role(db, pid, actor.user.id)
-    if role is None:
-        raise NotFound(PROJECT_NOT_FOUND)
-    q = select(Project).where(Project.id == pid)
     if lock:
-        q = q.with_for_update()
-    project = db.scalar(q)
-    if project is None:
-        raise NotFound(PROJECT_NOT_FOUND)
+        # Take the locks first, then read the role. Otherwise a write could read a role that a
+        # concurrent removal or demotion is about to take away, wait for the lock, and then go
+        # through after access ended (S7). Lock order is always workspace, then project, the
+        # same as workspace removal, so the two can't deadlock. A project never changes
+        # workspace, so reading workspace_id before locking is safe.
+        wid = db.scalar(select(Project.workspace_id).where(Project.id == pid))
+        if wid is None:
+            raise NotFound(PROJECT_NOT_FOUND)
+        db.execute(select(Workspace.id).where(Workspace.id == wid).with_for_update(read=True))
+        project = db.scalar(select(Project).where(Project.id == pid).with_for_update())
+        if project is None:
+            raise NotFound(PROJECT_NOT_FOUND)
+        role = effective_role(db, pid, actor.user.id)
+        if role is None:
+            raise NotFound(PROJECT_NOT_FOUND)
+    else:
+        role = effective_role(db, pid, actor.user.id)
+        if role is None:
+            raise NotFound(PROJECT_NOT_FOUND)
+        project = db.scalar(select(Project).where(Project.id == pid))
+        if project is None:
+            raise NotFound(PROJECT_NOT_FOUND)
     if need == "write":
         if ROLE_RANK[role] < ROLE_RANK["editor"]:
             raise Forbidden("Viewers cannot change this project.")
@@ -1133,6 +1147,9 @@ def add_project_member(db: Session, actor: Actor, project_id: Any, user_id: Any,
     if role not in ROLE_RANK:
         raise Invalid("Role must be owner, editor or viewer.")
     project, _ = _membership(db, actor, project_id, "owner", lock=True)
+    if db.get(WorkspaceMember, (project.workspace_id, actor.user.id)) is None:
+        # A guest owner can't use this to probe who is in the workspace (S7); invite links still work.
+        raise NotFound("That person isn't in this project's workspace.")
     try:
         uid = uuid.UUID(str(user_id))
     except (ValueError, TypeError):

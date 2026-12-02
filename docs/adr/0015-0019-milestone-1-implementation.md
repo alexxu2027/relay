@@ -26,6 +26,8 @@ The spec has workspaces above projects and asks for Postgres row-level security.
 
 **Revisit** before more than one organization uses the hosted service.
 
+**Update 2026-12-02:** workspaces now exist; see ADR 0023. Row-level security is still deferred.
+
 ## 0019. Change checks run inside the upload request
 
 No outbox or worker yet. Uploads up to 20 MB are parsed and compared synchronously, with time limits. Failures are recorded on the version and never block storing the original.

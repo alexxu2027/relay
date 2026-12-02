@@ -2,7 +2,7 @@
 
 Read this first. Update it last. Applies to any person or AI working on this repo.
 
-## Current state (2026-11-30)
+## Current state (2026-12-02)
 
 - **Milestone 1, step 1 (connection test): built, not yet run live.**
   - `experiments/connection-test/` holds an MCP server with synthetic data and five tools. It has 25 automated tests, all passing (`uv run pytest`): 15 domain tests and 7 HTTP tests (one parametrized test runs 4 cases).
@@ -66,7 +66,13 @@ Plan: `docs/build-plan-scale.md` (S1 to S7, approved by the owner with S6 worksp
   - Pages: workspaces on the home page, a workspace page (people, roles, invite link, rename) and a Members section on the project page. The MCP `list_projects` now includes the workspace name.
   - OAuth refresh uses the same access rule (a workspace admin can connect; after demotion, refresh fails).
   - 250 tests pass.
-- **Next: S7 security review pass.**
+- **S7 security review: done.** I reviewed every change since `adb7ad5` against the checklist in the plan. Checked and fine: access checks and outsider 404s on every new route, CSRF on every new form, HTML escaping, secrets in logs, storage and backup paths, and the rate-limited doors (the OAuth paths match the real routes). Three real problems were fixed, each with a regression test that fails on the old code:
+  1. Race: a write could check the person's role, wait for a lock held by their removal or demotion, and then go through after access ended. Access checks on writes now lock first (workspace, then project, the same order as removal, so no deadlock) and read the role after. ADR 0024.
+  2. Cleanup didn't cover the new workspace invites.
+  3. A guest who owns a project could guess user ids to find out who is in its workspace.
+  - ADRs 0020 to 0024 were written, ADR 0018 was updated, and the accepted limits are ISSUES L4 to L8.
+  - 257 tests pass.
+- **Scale-up work S1 to S7 is complete.** Still not tested with real people or a real host; see "Next (needs people)".
 
 ## Next (needs people)
 

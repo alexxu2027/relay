@@ -28,6 +28,9 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 - **L2.** Test-server notes are held in memory and lost when the server stops (by design).
 - **L4.** The failed-login lock is per email, so anyone can lock a known email out for 15 minutes by failing 5 times. This is the usual trade-off; the alternative (per address) lets a spread-out attacker guess forever. Revisit with a managed identity provider or emailed unlock links.
 - **L5.** Rate-limit counters are kept in memory: they are per process and reset on restart. Fine for one server; several servers need a shared store.
+- **L6.** A project whose last project-level owner leaves its workspace is still managed by the workspace's owners and admins, but has no project-level owner until one is added. Harmless; shown on the project page.
+- **L7.** The project page's "add from the workspace" list is only offered to owners who are in the workspace. Guest owners (joined by invite link) use invite links instead; the API refuses them the same way for anyone, so it can't be used to find out who is in the workspace.
+- **L8.** If the app crashes on a request, uvicorn also prints the Python traceback to its own console. Tracebacks don't include variable values, and SQL errors hide their parameters, but the console output should still be treated as private.
 - **L3.** Windows ARM64 (spec target) is not tested on this x64 machine. The laptop is ARM64.
 
 ## Resolved
