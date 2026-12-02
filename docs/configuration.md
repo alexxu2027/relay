@@ -57,3 +57,13 @@ Built-in request limits (in `relay_api/ratelimit.py`):
 | Failed logins | 5 in a row locks that email for 15 minutes | email |
 
 `/health` and `/ready` are never limited. A refused request gets `429 rate_limited` with a `Retry-After` header. Limits live in the app's memory, so they reset on restart and are per process.
+
+## Backups (S4)
+
+No settings. Commands, run on the server with the app's environment:
+
+- `uv run relay-admin backup --out <new folder>` writes the database rows and every stored file, with `manifest.json` written last.
+- `uv run relay-admin verify-backup --from <folder>` checks a backup without restoring it. Exit code 1 means it isn't usable.
+- `uv run relay-admin restore --from <folder>` restores into an empty database and the configured storage. Add `--i-know-this-wipes` to replace an existing database's rows.
+
+A backup can be restored into a different storage backend (for example, local disk to R2), which is also the way to move storage. Keep backups somewhere other than the server. At larger scale, add the host's own Postgres backups and bucket versioning on top.

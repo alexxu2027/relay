@@ -138,3 +138,28 @@ def team(make_user):
     bob.join(alice.invite(pid, "editor"))
     eve_pid = eve.new_project("Eve's project")
     return alice, bob, eve, pid, eve_pid
+
+
+# ---------------------------------------------------------------- S3 (moto as a real local server)
+
+
+@pytest.fixture(scope="session")
+def s3_endpoint():
+    from moto.server import ThreadedMotoServer
+
+    os.environ.setdefault("AWS_ACCESS_KEY_ID", "test")
+    os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "test")
+    os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
+    srv = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
+    srv.start()
+    host, port = srv.get_host_and_port()
+    yield f"http://{host}:{port}"
+    srv.stop()
+
+
+def new_bucket(endpoint: str) -> str:
+    import boto3
+
+    name = f"relay-test-{uuid.uuid4().hex[:10]}"
+    boto3.client("s3", endpoint_url=endpoint, region_name="us-east-1").create_bucket(Bucket=name)
+    return name
