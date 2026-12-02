@@ -37,6 +37,10 @@ class Settings:
     s3_region: str = ""
     s3_prefix: str = ""
     cleanup_minutes: int = 60
+    rate_limits: bool = True
+    trust_proxy: bool = False
+    project_quota_bytes: int = 2048 * 1024 * 1024
+    max_projects_per_user: int = 50
 
 
 def load_settings() -> Settings:
@@ -56,4 +60,8 @@ def load_settings() -> Settings:
         s3_region=os.environ.get("RELAY_S3_REGION", ""),
         s3_prefix=os.environ.get("RELAY_S3_PREFIX", ""),
         cleanup_minutes=int(os.environ.get("RELAY_CLEANUP_MINUTES", "60")),
+        rate_limits=os.environ.get("RELAY_RATE_LIMITS", "true").lower() != "false",
+        trust_proxy=os.environ.get("RELAY_TRUST_PROXY", "false").lower() == "true",
+        project_quota_bytes=int(os.environ.get("RELAY_PROJECT_QUOTA_MB", "2048")) * 1024 * 1024,
+        max_projects_per_user=int(os.environ.get("RELAY_MAX_PROJECTS_PER_USER", "50")),
     )

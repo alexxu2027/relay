@@ -37,6 +37,18 @@ class TooLarge(AppError):
     status, code = 413, "too_large"
 
 
+class TooMany(AppError):
+    status, code = 429, "rate_limited"
+
+    def __init__(self, message: str, retry_after: int):
+        super().__init__(message, {"retry_after": retry_after})
+        self.retry_after = retry_after
+
+
+class QuotaExceeded(AppError):
+    status, code = 413, "quota_exceeded"
+
+
 class Invalid(AppError):
     status, code = 422, "invalid"
 

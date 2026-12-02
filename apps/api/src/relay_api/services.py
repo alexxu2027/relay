@@ -14,7 +14,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from . import security
-from .errors import PROJECT_NOT_FOUND, Conflict, Forbidden, Invalid, NotFound, TooLarge, Unauthorized
+from .errors import PROJECT_NOT_FOUND, Conflict, Forbidden, Invalid, NotFound, QuotaExceeded, TooLarge, TooMany, Unauthorized
 from .models import (
     Artifact,
     ArtifactVersion,
@@ -81,13 +81,26 @@ def signup(db: Session, email: str, password: str, display_name: str) -> User:
     return user
 
 
-def login(db: Session, email: str, password: str, days: int) -> tuple[str, AuthToken]:
+def login(db: Session, email: str, password: str, days: int, guard=None) -> tuple[str, AuthToken]:
+    """guard: an optional LoginGuard. While an email is locked, even a correct password is
+    refused, with the same message whether or not the account exists."""
+    if guard is not None:
+        wait = guard.locked_for(email)
+        if wait:
+            minutes = max(1, -(-int(wait) // 60))
+            raise TooMany(f"Too many failed sign-ins for this email. Try again in {minutes} minutes.", int(wait) + 1)
     user = db.scalar(select(User).where(User.email == (email or "").strip().lower()))
     if user is None:
         security.verify_password(password or "", security.DUMMY_HASH)  # same timing either way
+        if guard is not None:
+            guard.failed(email)
         raise Unauthorized("Email or password is incorrect.")
     if not security.verify_password(password or "", user.password_hash):
+        if guard is not None:
+            guard.failed(email)
         raise Unauthorized("Email or password is incorrect.")
+    if guard is not None:
+        guard.succeeded(email)
     raw = security.new_token("session")
     tok = AuthToken(
         user_id=user.id,
@@ -258,12 +271,18 @@ def _remember(db: Session, actor: Actor, project: Project, action: str, key: str
 # ---------------------------------------------------------------- projects and members
 
 
-def create_project(db: Session, actor: Actor, name: str) -> Project:
+def create_project(db: Session, actor: Actor, name: str, max_projects: int = 0) -> Project:
     if not actor.is_person_session:
         raise Forbidden("Projects can only be created by a signed-in person.")
     name = (name or "").strip()
     if not name or len(name) > 200:
         raise Invalid("Project name must be 1 to 200 characters.")
+    if max_projects:
+        # Lock the user's row so two simultaneous creates can't both slip under the cap.
+        db.execute(select(User.id).where(User.id == actor.user.id).with_for_update())
+        owned = db.scalar(select(func.count()).select_from(Project).where(Project.owner_id == actor.user.id))
+        if owned >= max_projects:
+            raise QuotaExceeded(f"You can own at most {max_projects} projects.")
     project = Project(name=name, owner_id=actor.user.id, revision=0)
     db.add(project)
     db.flush()
@@ -360,6 +379,7 @@ def upload_version(
     declared_sha256: str | None,
     max_bytes: int,
     note: str = "",
+    quota_bytes: int = 0,
 ) -> dict:
     """Store a new immutable version. expected_version is the version the uploader started
     from (0 for a new file). A mismatch means someone else uploaded first: 409, nothing stored."""
@@ -396,6 +416,17 @@ def upload_version(
         )
         if latest is not None and latest.sha256 == sha:
             return _version_dict(db, art, latest) | {"created": False}
+    if quota_bytes:
+        # The project row is locked (lock=True above), so concurrent uploads queue here.
+        used = int(
+            db.scalar(select(func.coalesce(func.sum(ArtifactVersion.size), 0)).where(ArtifactVersion.project_id == project.id))
+        )
+        if used + len(data) > quota_bytes:
+            mb = 1024 * 1024
+            raise QuotaExceeded(
+                f"This project has used {used / mb:.1f} MB of its {quota_bytes / mb:.0f} MB. This file would go over the limit.",
+                {"used_bytes": used, "quota_bytes": quota_bytes},
+            )
     if art is None:
         art = Artifact(project_id=project.id, name=name, current_version=0)
         db.add(art)

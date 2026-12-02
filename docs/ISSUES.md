@@ -26,6 +26,8 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 
 - **L1.** The tunnel URL changes every session, so testers re-add the connector each time.
 - **L2.** Test-server notes are held in memory and lost when the server stops (by design).
+- **L4.** The failed-login lock is per email, so anyone can lock a known email out for 15 minutes by failing 5 times. This is the usual trade-off; the alternative (per address) lets a spread-out attacker guess forever. Revisit with a managed identity provider or emailed unlock links.
+- **L5.** Rate-limit counters are kept in memory: they are per process and reset on restart. Fine for one server; several servers need a shared store.
 - **L3.** Windows ARM64 (spec target) is not tested on this x64 machine. The laptop is ARM64.
 
 ## Resolved

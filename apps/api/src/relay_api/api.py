@@ -71,7 +71,7 @@ def signup(body: SignupIn, request: Request, db: Session = DB):
 
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, db: Session = DB):
-    raw, tok = svc.login(db, body.email, body.password, request.app.state.settings.session_days)
+    raw, tok = svc.login(db, body.email, body.password, request.app.state.settings.session_days, request.app.state.login_guard)
     return {"token": raw, "expires_at": svc._iso(tok.expires_at)}
 
 
@@ -128,8 +128,8 @@ class ProjectIn(BaseModel):
 
 
 @router.post("/projects", status_code=201)
-def create_project(body: ProjectIn, actor: svc.Actor = Depends(get_actor), db: Session = DB):
-    p = svc.create_project(db, actor, body.name)
+def create_project(body: ProjectIn, request: Request, actor: svc.Actor = Depends(get_actor), db: Session = DB):
+    p = svc.create_project(db, actor, body.name, request.app.state.settings.max_projects_per_user)
     return {"project_id": str(p.id), "name": p.name, "revision": p.revision}
 
 
@@ -179,7 +179,7 @@ def upload(
     data = file.file.read(s.max_upload_bytes + 1)
     result = svc.upload_version(
         db, request.app.state.storage, actor, project_id, name or file.filename or "", data,
-        expected_version, sha256, s.max_upload_bytes, note,
+        expected_version, sha256, s.max_upload_bytes, note, s.project_quota_bytes,
     )
     hook = getattr(request.app.state, "after_upload", None)
     if hook is not None and result["created"]:

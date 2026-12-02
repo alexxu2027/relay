@@ -53,7 +53,9 @@ Plan: `docs/build-plan-scale.md` (S1 to S7, approved by the owner with S6 worksp
 
 - **S1 cloud file storage: done.** `apps/api/src/relay_api/storage.py` has `LocalStorage` and `S3Storage` behind one interface, picked by `RELAY_STORAGE`. Keys must match content; every read re-checks the hash. Missing objects give `500 file_unavailable`, damaged or unreachable storage gives `503 storage_unavailable`, and `/ready` checks storage. Tests run the same suite on both backends, with S3 against `moto` as a real local HTTP server (dev only, no Docker). The whole app is also exercised on S3. 152 tests pass.
 - **S2 cleanup job: done.** `relay_api/maintenance.py` deletes dead short-lived rows with grace periods (listed in `docs/configuration.md`) and never touches history. It runs every `RELAY_CLEANUP_MINUTES` in a background thread started with the app (failures are logged, not fatal), or by hand with `uv run relay-admin cleanup [--dry-run]`. Tests pin exact cutoffs, live-row safety, the access-token-with-live-refresh-token case, dry run, repeat runs and timer failure. Resolves ISSUES U8.
-- **Next: S3 rate limits and quotas.**
+- **S3 rate limits and quotas: done.** `relay_api/ratelimit.py` plus a middleware in `main.py`. Token-bucket limits per address for login, sign-up and OAuth; per login or token for uploads and everything else; and a looser per-address cap. A 5-failure email lock refuses even the right password for 15 minutes and words real and unknown emails identically. Per-project storage quota and a per-person project cap are checked inside the locked transaction, and concurrency tests confirm they hold. The table of limits is in `docs/configuration.md`. The shared test fixture turns limits off; `test_limits.py` turns them on with a fake clock. 195 tests pass.
+  - Accepted limits: the counters are in memory (per process, reset on restart). The email lock can be used to lock someone out for 15 minutes on purpose (ISSUES L4).
+- **Next: S4 backups and restore.**
 
 ## Next (needs people)
 

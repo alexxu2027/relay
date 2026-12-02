@@ -12,7 +12,7 @@ from . import services as svc
 from .api import router as api_router
 from .config import Settings, load_settings
 from .db import make_engine, make_sessionmaker, session_scope, transaction
-from .errors import AppError
+from .errors import AppError, TooMany
 from .storage import ObjectMissing, StorageError, make_storage
 
 log = logging.getLogger("relay")
@@ -38,6 +38,41 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.state.transaction = lambda: transaction(factory)
     app.state.storage = make_storage(settings)
 
+    from . import ratelimit as rl
+
+    app.state.limits = rl.Limits()
+    app.state.limiter = rl.Limiter()
+    app.state.login_guard = (
+        rl.LoginGuard(app.state.limits.login_failures, app.state.limits.lockout_seconds) if settings.rate_limits else None
+    )
+
+    @app.middleware("http")
+    async def rate_limit(request: Request, call_next):
+        # Added before request_id, so request_id wraps it and the id is already set here.
+        if not settings.rate_limits:
+            return await call_next(request)
+        kind = rl.classify(request.method, request.url.path)
+        if kind is None:
+            return await call_next(request)
+        limits, limiter = app.state.limits, app.state.limiter
+        ip = rl.client_ip(request.client, request.headers, settings.trust_proxy)
+        checks = [("ip:" + ip, limits.per_ip)]
+        if kind in ("auth", "oauth"):
+            checks.append((f"{kind}:ip:{ip}", getattr(limits, kind)))
+        else:
+            who = rl.credential_key(request.headers, request.cookies, "relay_session") or "ip:" + ip
+            checks.append((f"{kind}:{who}", getattr(limits, kind)))
+            if kind == "upload":
+                checks.append((f"general:{who}", limits.general))
+        for key, rule in checks:
+            wait = limiter.hit(key, rule)
+            if wait:
+                ra = rl.retry_after(wait)
+                resp = _envelope(429, "rate_limited", f"Too many requests. Try again in {ra} seconds.", request, {"retry_after": ra})
+                resp.headers["Retry-After"] = str(ra)
+                return resp
+        return await call_next(request)
+
     @app.middleware("http")
     async def request_id(request: Request, call_next):
         request.state.request_id = uuid.uuid4().hex[:16]
@@ -51,7 +86,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     async def app_error(request: Request, exc: AppError):
         if exc.status >= 500:
             log.error("request %s failed: %s", request.state.request_id, exc.code)
-        return _envelope(exc.status, exc.code, exc.message, request, exc.details)
+        resp = _envelope(exc.status, exc.code, exc.message, request, exc.details)
+        if isinstance(exc, TooMany):
+            resp.headers["Retry-After"] = str(exc.retry_after)
+        return resp
 
     @app.exception_handler(StorageError)
     async def storage_error(request: Request, exc: StorageError):

@@ -35,3 +35,25 @@ Files are stored under their SHA-256 hash and checked against it on every read. 
 | `RELAY_CLEANUP_MINUTES` | `60` | How often the app deletes expired logins, codes, invites and markers. `0` turns the timer off. |
 
 Run it by hand with `uv run relay-admin cleanup` (add `--dry-run` to only count). It deletes: OAuth requests past expiry; OAuth codes 1 day after expiry or use; refresh tokens, sessions and access tokens 7 days after expiry or revocation (an access token still linked to a live refresh token is kept); invites 30 days after expiry or use; expired editing claims; repeat-request records older than 30 days. It never deletes users, projects, file versions, log items, events or receipts.
+
+## Rate limits and quotas (S3)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `RELAY_RATE_LIMITS` | `true` | `false` turns request limits and the failed-login lock off. Quotas stay on. |
+| `RELAY_TRUST_PROXY` | `false` | Set `true` behind a tunnel or load balancer, so the client's address is read from the first `X-Forwarded-For` entry. Leave `false` otherwise, or anyone could fake their address. |
+| `RELAY_PROJECT_QUOTA_MB` | `2048` | Storage per project, counting every saved version. Re-uploading an identical file is free. |
+| `RELAY_MAX_PROJECTS_PER_USER` | `50` | Projects one person can own. Projects you've joined don't count. |
+
+Built-in request limits (in `relay_api/ratelimit.py`):
+
+| Door | Limit | Counted per |
+|---|---|---|
+| Log in, sign up | 10 a minute | address |
+| OAuth (register, authorize, token, consent) | 30 a minute | address |
+| Uploads | 60 an hour | login or token |
+| Everything else | 300 a minute | login or token |
+| All requests | 1,200 a minute | address |
+| Failed logins | 5 in a row locks that email for 15 minutes | email |
+
+`/health` and `/ready` are never limited. A refused request gets `429 rate_limited` with a `Retry-After` header. Limits live in the app's memory, so they reset on restart and are per process.

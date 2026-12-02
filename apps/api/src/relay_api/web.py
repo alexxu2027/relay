@@ -82,7 +82,7 @@ def signup_page(request: Request, next: str | None = None):
 
 
 def _start_session(request: Request, db: Session, email: str, password: str, nxt: str) -> Response:
-    raw, _ = svc.login(db, email, password, request.app.state.settings.session_days)
+    raw, _ = svc.login(db, email, password, request.app.state.settings.session_days, request.app.state.login_guard)
     resp = RedirectResponse(_safe_next(nxt), status_code=303)
     s = request.app.state.settings
     resp.set_cookie(SESSION_COOKIE, raw, httponly=True, samesite="lax", secure=s.cookie_secure, max_age=s.session_days * 86400)
@@ -146,7 +146,7 @@ def create_project(request: Request, name: str = Form(...), csrf: str = Form("")
         return RedirectResponse("/login", status_code=303)
     try:
         _check_csrf(request, csrf)
-        p = svc.create_project(db, actor, name)
+        p = svc.create_project(db, actor, name, request.app.state.settings.max_projects_per_user)
         return _back(f"/p/{p.id}", msg="Project created.")
     except AppError as e:
         db.rollback()
@@ -216,7 +216,7 @@ def upload_file(
 
     def do(actor):
         data = file.file.read(s.max_upload_bytes + 1)
-        r = svc.upload_version(db, request.app.state.storage, actor, project_id, file.filename or "", data, expected_version, None, s.max_upload_bytes, note)
+        r = svc.upload_version(db, request.app.state.storage, actor, project_id, file.filename or "", data, expected_version, None, s.max_upload_bytes, note, s.project_quota_bytes)
         hook = request.app.state.after_upload
         if hook is not None and r["created"]:
             hook(db, actor, project_id, r)
