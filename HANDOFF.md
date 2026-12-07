@@ -79,8 +79,16 @@ Plan: `docs/build-plan-scale.md` (S1 to S7, approved by the owner with S6 worksp
 - **License:** MIT, chosen by the owner for now (`LICENSE`). Closes ISSUES D1.
 - **U7 fixed:** `/revoke` no longer needs a `client_secret` field from public clients. The SDK still has the bug upstream, so we patch its request model at startup (`mcp_server._allow_revoke_without_secret`). 258 tests pass.
 
+- **Full-app dry run through a public tunnel: passed 14 of 14** (2026-12-07, throwaway database `relay_dryrun`, synthetic files only). New scripts:
+  - `scripts/start-app-tunnel.ps1` runs the real app behind a temporary Cloudflare tunnel, with HTTPS cookies, proxy addresses and the public base URL set. `-Database relay_dryrun -Fresh` uses a throwaway database. This is also what to use for a solo Claude test or the pilot session until hosting is decided.
+  - `scripts/app_smoke.py <public url>` drives everything over HTTPS: health, sign-up and login, the web login's Secure cookie, invites, uploads with change checks, the connector with a header token (Alice's AI sees Bob's change and the stale deck), read-only and outsider tokens, Origin checks, OAuth discovery, consent, exchange, refresh and revoke, and relay-sync on two folders.
+  - Found along the way: PowerShell 5.1 treated psql notices and uvicorn's stderr logging as errors; the launcher now relies on exit codes. A replayed `publish_finding` returns the same draft with `"replayed": true` added (by design).
+  - Shutdown checked: the tunnel process was gone, port 8000 was free and the public URL returned 530.
+  - Still not proven: that Claude itself completes "Sign in" or the header-token setup (U4, U6). The smoke test plays the host's part with the MCP SDK.
+
 ## Next (needs people)
 
+0. Optional, solo: run `scripts/start-app-tunnel.ps1 -Database relay_dryrun -Fresh`, then add `<url>/mcp` as a connector in Claude. That answers most of U1, U4 and U6 before the session with the second user.
 1. Owner decides hosting (D2). If option A: set up the tunnel, `RELAY_BASE_URL`, and `RELAY_COOKIE_SECURE=true`.
 2. Live session with both pilot users on the real app: sign up, invite, connect Claude (try OAuth "Sign in", then the header token as fallback), run relay-sync on both machines, and redo the Sphere workflow on synthetic files. Record the results for ISSUES U1, U2, U4, U5, U6.
 - Dev machine: PostgreSQL 17 runs as a Windows service on 127.0.0.1:5432. The superuser password is in the repo's ignored `.env`.
