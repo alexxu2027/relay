@@ -193,10 +193,32 @@ def build_mcp(app_state) -> FastMCP:
     return mcp
 
 
+def _allow_revoke_without_secret() -> None:
+    """Let public clients call /revoke without a client_secret field.
+
+    The MCP SDK (checked up to 2.3.0 and upstream main, 2026-12-06) declares
+    `client_secret: str | None` with no default on its revocation request model, so pydantic
+    treats it as required and a host that omits it (correct for a public client under RFC 7009)
+    gets a 400. The handler looks the model up by name in its module, so swapping in a subclass
+    with a default fixes it without touching anything else. See docs/ISSUES.md U7.
+    """
+    from mcp.server.auth.handlers import revoke as sdk_revoke
+
+    if getattr(sdk_revoke.RevocationRequest, "_relay_patched", False):
+        return
+
+    class RevocationRequest(sdk_revoke.RevocationRequest):
+        client_secret: str | None = None
+        _relay_patched = True
+
+    sdk_revoke.RevocationRequest = RevocationRequest
+
+
 def attach(app) -> None:
     """Mount the connector on the FastAPI app and run its session manager with the app."""
     from contextlib import asynccontextmanager
 
+    _allow_revoke_without_secret()
     mcp = build_mcp(app.state)
     mcp_app = mcp.streamable_http_app()
     app.state.mcp = mcp

@@ -2,7 +2,7 @@
 
 Read this first. Update it last. Applies to any person or AI working on this repo.
 
-## Current state (2026-12-02)
+## Current state (2026-12-06)
 
 - **Milestone 1, step 1 (connection test): built, not yet run live.**
   - `experiments/connection-test/` holds an MCP server with synthetic data and five tools. It has 25 automated tests, all passing (`uv run pytest`): 15 domain tests and 7 HTTP tests (one parametrized test runs 4 cases).
@@ -73,6 +73,11 @@ Plan: `docs/build-plan-scale.md` (S1 to S7, approved by the owner with S6 worksp
   - ADRs 0020 to 0024 were written, ADR 0018 was updated, and the accepted limits are ISSUES L4 to L8.
   - 257 tests pass.
 - **Scale-up work S1 to S7 is complete.** Still not tested with real people or a real host; see "Next (needs people)".
+
+## 2026-12-06
+
+- **License:** MIT, chosen by the owner for now (`LICENSE`). Closes ISSUES D1.
+- **U7 fixed:** `/revoke` no longer needs a `client_secret` field from public clients. The SDK still has the bug upstream, so we patch its request model at startup (`mcp_server._allow_revoke_without_secret`). 258 tests pass.
 
 ## Next (needs people)
 

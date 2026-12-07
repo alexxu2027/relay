@@ -41,3 +41,7 @@ uv run relay-api                                   # app at http://127.0.0.1:800
 - No real project files, no personal data and no secrets in git. Use `.env` (ignored) and copy from `.env.example`.
 - No paid services or production deployments without the owner's approval.
 - No scraping of AI chat apps and no use of consumer AI login tokens. Connect only through official routes.
+
+## License
+
+MIT. See `LICENSE`.

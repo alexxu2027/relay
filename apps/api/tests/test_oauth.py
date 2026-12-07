@@ -195,6 +195,17 @@ def test_revoke_kills_access_and_refresh(base, team):
     assert ref.status_code == 400
 
 
+def test_revoke_works_without_client_secret(base, team):
+    """Public clients may omit client_secret on /revoke (RFC 7009). The SDK's model wrongly
+    requires it; mcp_server._allow_revoke_without_secret fixes that (ISSUES U7)."""
+    alice, _, _, pid, _ = team
+    client_id, _, _, tok = full_flow(base, alice, pid)
+    r = httpx.post(f"{base}/revoke", data={"token": tok["refresh_token"], "client_id": client_id})
+    assert r.status_code == 200, r.text
+    ref = httpx.post(f"{base}/token", data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"], "client_id": client_id})
+    assert ref.status_code == 400
+
+
 def test_deny_returns_access_denied(base, team):
     alice, _, _, pid, _ = team
     client_id = register(base)

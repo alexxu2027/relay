@@ -12,13 +12,11 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 - **U2. Tool use without prompting.** Unknown how often a chat AI calls Relay without being told to. Measured in checklist Part B, prompt 8.
 - **U3. Origin and Host headers from AI hosts.** The test server rejects unknown Host headers and unknown Origin headers (DNS-rebinding protection). If a host sends an Origin other than `https://claude.ai` or `https://chatgpt.com`, connection may fail. If so, record the header and adjust `allowed_origins`.
 - **U4. OAuth compatibility (spec G0-03). Built in C6; host compatibility untested.** `/mcp` now supports the full flow, implemented with the MCP SDK's provider interface: discovery, dynamic client registration, PKCE, a consent page that picks one project, 1-hour access tokens, rotating 30-day refresh tokens, and revocation. 11 tests drive it the way a host would. Still unknown: whether Claude's "Register automatically" or "Use Claude's published identity" options complete it. Live test needed.
-- **U7. SDK revocation quirk.** The MCP SDK's `/revoke` request model requires a `client_secret` field even for public clients. A host that omits it gets a 400 when revoking. Revocation from the project page always works. Check upstream before relying on host-initiated revocation.
 - **U6. Real connector with a header token (C4).** The app's `/mcp` connector accepts project-scoped access tokens as `Authorization: Bearer`. It is tested with the MCP SDK client. Claude's "No sign in" plus request-header option is documented but not yet tried live. Next live session: run the real app through the tunnel and add the connector with the header.
 - **U5. Second AI.** Whether any free-plan non-Claude assistant accepts a custom MCP connector. Checklist Part D.
 
 ## Decisions for the owner
 
-- **D1. License.** The repo is public with no license, which means "view only, no reuse rights." Choose one (e.g. MIT, Apache 2.0, or a source-available license) or keep none. This matters if Relay becomes a company.
 - **D2. Hosting for milestone 1.** Needed before step 4 so the cloud chat app can reach Relay when no laptop is on. Must be a free tier unless approved.
 - **D3. Login approach for step 2.** Proposed: a simple built-in login for the pilot, with the real identity and OAuth choice made after step 1 results.
 
@@ -35,4 +33,6 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 
 ## Resolved
 
+- **U7. SDK revocation quirk.** Resolved 2026-12-06. The MCP SDK (1.30.0 installed; 2.3.0 and upstream main still the same, no upstream issue filed) makes `client_secret` required on `/revoke`. `mcp_server._allow_revoke_without_secret` swaps in a model where it defaults to empty, so public clients can revoke without it. Regression test: `test_revoke_works_without_client_secret`.
+- **D1. License.** Resolved 2026-12-06: the owner chose MIT for now (`LICENSE`).
 - **U8. Housekeeping.** Resolved 2026-12-02 by S2: `relay_api/maintenance.py`, run every hour by the app or by `relay-admin cleanup`.
