@@ -99,6 +99,30 @@ Plan: `docs/build-plan-scale.md` (S1 to S7, approved by the owner with S6 worksp
   - The connector instructions tell the AI to cite items by number and files by name and version, and not to mention revision numbers. The brief no longer puts a revision on each item and marks connector items "via AI connector".
   - Project page: times show as readable local time (`<time>` plus a small script; readable UTC without it), sources read "on the web", "from the folder helper", "from an AI connector", "by the automatic check", and the "r7"-style revision numbers are gone. Log items written through a connector say "via AI connector" under the author.
 
+## 2026-12-10: Workbench UI (mock A) replaces the old project page
+
+The owner's vision: working in Relay should feel like everyone, and every AI, is in the same session. He picked mock A ("Workbench") from the mocks canvas (https://claude.ai/artifact/DmEzUekTE4iREAqN451bko, private to the owner) to build and test with; the look gets polished later.
+
+- **Layout** (`templates/project.html`, data from the new `relay_api/workbench.py`):
+  - Left: views, files with "out of date" or "editing" badges, people with when their AI last read the project.
+  - Middle, one of three views (`?view=`):
+    - **Shared session** (default): a timeline of everything people and their AIs did. It shows new versions with their changed cells and the uploader's reason, Relay's change checks, notes, decisions with Agree or Decline, and "X's AI caught up" lines from connector reads.
+    - **Decisions and notes:** the log.
+    - **People and setup:** connecting an AI, people and invites, access tokens tucked under "Advanced", and the brief.
+  - Right: the selected file (`?file=`), with tabs for changes, the out-of-date checklist and versions, plus download, "I'm editing this" and upload. The upload asks "What changed, and why?".
+- **New behavior:**
+  - **Notes:** the box under the session posts a note, which is a new log kind `note` (migration `b7d3e9f1c2a4`). Notes are accepted at once, people-only (AI tokens get 403) and listed in the brief under "Recent notes from people". `/decision ...`, `/question ...` and `/finding ...` create those items instead.
+  - **Ticking stale places:** each stale place can be ticked as fixed (`services.tick_stale_place`, stored in the item's `source.done`). When every place is ticked the item closes itself, and unticking one reopens it.
+  - **Live updates:** the page polls `/p/{id}/live` every 4 seconds and swaps the three panes in place when something changes. It never swaps a pane you're typing in or one with an open form. The live stamp counts only connector reads, so people viewing the setup page don't cause refreshes.
+  - **Staying in place:** after any form, you land back on the same view, file and tab, using the same-site Referer only.
+- **Checked:**
+  - **Tests:** 269 pass, including 10 new ones in `tests/test_workbench.py`.
+  - **Screenshots:** headless Chrome at 1440px, light and dark mode, on a local server seeded with the synthetic Sphere story. That's how I found and fixed two clashes with old page styles (`.row` and `main`) and a cramped check summary.
+- **Not checked:**
+  - A real phone: headless Chrome won't go below about 485px wide.
+  - Live updates between two real browsers.
+- **Old project page:** gone. Its forms and routes still exist and are used by the new page.
+
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).

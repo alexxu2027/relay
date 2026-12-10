@@ -648,8 +648,10 @@ def add_log_item(
     accept_now: bool = False,
 ) -> dict:
     project, role = _membership(db, actor, project_id, "write", lock=True)
-    if kind not in ("finding", "decision", "open_item"):
-        raise Invalid("kind must be finding, decision or open_item.")
+    if kind not in ("finding", "decision", "open_item", "note"):
+        raise Invalid("kind must be finding, decision, open_item or note.")
+    if kind == "note" and not actor.is_person_session:
+        raise Forbidden("Notes are written by people on the project page.")
     text_ = (text_ or "").strip()
     reason = (reason or "").strip()
     if not text_:
@@ -662,7 +664,7 @@ def add_log_item(
     rec, ph = _idempotent(db, actor, project, "log.add", idempotency_key, payload)
     if rec is not None:
         return rec.response | {"replayed": True}
-    status = "open" if kind == "open_item" else ("accepted" if accept_now else "draft")
+    status = "open" if kind == "open_item" else ("accepted" if accept_now or kind == "note" else "draft")
     number = (db.scalar(select(func.max(LogItem.number)).where(LogItem.project_id == project.id)) or 0) + 1
     item = LogItem(
         project_id=project.id,
@@ -725,6 +727,73 @@ def review_log_item(
     db.add(LogItemHistory(project_id=project.id, item_id=item.id, item_revision=item.item_revision, status=new_status, text=item.text, changed_by=actor.user.id, note=item.review_reason))
     db.flush()
     return _item_dict(db, item)
+
+
+def stale_key(ref: dict) -> str:
+    """A stable name for one stale place, used to remember which places people have fixed."""
+    return f"{ref.get('document')}|{ref.get('locator')}|{ref.get('matched_text')}"
+
+
+def tick_stale_place(db: Session, actor: Actor, project_id: Any, item_id: Any, key: str, done: bool) -> dict:
+    """Mark one stale place in a change-check item as fixed (or not). When every place is
+    fixed, the item resolves itself; unticking one reopens it."""
+    project, _ = _membership(db, actor, project_id, "review", lock=True)
+    item = db.scalar(
+        select(LogItem).where(LogItem.project_id == project.id, LogItem.id == _uuid(item_id, "item")).with_for_update()
+    )
+    if item is None or item.kind != "open_item" or not (item.source or {}).get("check"):
+        raise NotFound("Item not found.")
+    refs = stale_places(db, project, item)
+    keys = {stale_key(r) for r in refs}
+    if key not in keys:
+        raise Invalid("That place is not part of this item.")
+    src = dict(item.source or {})
+    done_set = set(src.get("done") or [])
+    if done == (key in done_set):
+        return _item_dict(db, item)
+    done_set = (done_set | {key}) if done else (done_set - {key})
+    src["done"] = sorted(done_set)
+    item.source = src
+    item.item_revision += 1
+    item.updated_at = utcnow()
+    where = next(r for r in refs if stale_key(r) == key)
+    word = "fixed" if done else "un-ticked"
+    rev = _bump(db, project, actor, "open_item.checked", "log_item", item.id,
+                f"{actor.user.display_name} {word} {where.get('document')} {where.get('place') or where.get('locator')}")
+    new_status = "resolved" if keys <= done_set else "open"
+    if new_status != item.status and item.status in ("open", "resolved"):
+        item.status = new_status
+        rev = _bump(db, project, actor, f"open_item.{new_status}", "log_item", item.id,
+                    f"#{item.number} {'all places fixed' if new_status == 'resolved' else 'reopened'}")
+    item.project_revision = rev
+    db.add(LogItemHistory(project_id=project.id, item_id=item.id, item_revision=item.item_revision, status=item.status, text=item.text, changed_by=actor.user.id, note=f"{word}: {key}"))
+    db.flush()
+    return _item_dict(db, item)
+
+
+def stale_places(db: Session, project: Project, item: LogItem) -> list[dict]:
+    """The stale places behind a change-check item, read from the stored analysis."""
+    src = item.source or {}
+    try:
+        art_id = uuid.UUID(str(src.get("artifact_id")))
+    except ValueError:
+        return []
+    ver = db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == art_id, ArtifactVersion.version == src.get("version")))
+    if ver is None or ver.project_id != project.id:
+        return []
+    from .analysis import _short  # local import: analysis imports this module
+
+    refs = (ver.analysis or {}).get("stale_references") or []
+    if src.get("for_document"):
+        refs = [r for r in refs if r.get("document") == src["for_document"]]
+    seen, out = set(), []
+    for r in refs:
+        k = stale_key(r)
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(r | {"key": k, "place": _short(r.get("locator", ""))})
+    return out
 
 
 def list_log(db: Session, actor: Actor, project_id: Any, statuses: set[str] | None = None) -> list[dict]:
@@ -822,6 +891,8 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
     db.add(ContextReceipt(project_id=project.id, user_id=actor.user.id, via=actor.via, revision=project.revision))
     as_of = _iso(utcnow())
 
+    recent_notes = {i.number for i in sorted((i for i in items if i.kind == "note"), key=lambda i: i.number)[-10:]}
+
     def line(it: LogItem) -> str:
         who = db.get(User, it.author_id).display_name
         tag = " [PROVISIONAL - not accepted]" if it.status == "draft" else ""
@@ -838,6 +909,7 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         ("Accepted decisions", lambda i: i.kind == "decision" and i.status == "accepted"),
         ("Accepted findings", lambda i: i.kind == "finding" and i.status == "accepted"),
         ("Open items", lambda i: i.kind == "open_item" and i.status == "open"),
+        ("Recent notes from people", lambda i: i.kind == "note" and i.number in recent_notes),
         ("Drafts (provisional, not accepted)", lambda i: i.status == "draft"),
     ):
         sel = [i for i in items if pred(i)]

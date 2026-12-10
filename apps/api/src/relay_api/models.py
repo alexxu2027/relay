@@ -203,7 +203,7 @@ class LogItem(Base):
     __table_args__ = (
         UniqueConstraint("project_id", "id", name="uq_log_tenant"),
         UniqueConstraint("project_id", "number", name="uq_log_number"),
-        CheckConstraint("kind in ('finding','decision','open_item')", name="ck_log_kind"),
+        CheckConstraint("kind in ('finding','decision','open_item','note')", name="ck_log_kind"),
         CheckConstraint("status in ('draft','accepted','rejected','open','resolved')", name="ck_log_status"),
     )
 

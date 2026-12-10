@@ -57,12 +57,16 @@ def test_full_two_person_flow_in_browser(app):
     bob.post(f"/p/{pid}/files", data={"csrf": _csrf(page.text), "expected_version": "0", "note": "first cut"}, files={"file": ("Model.xlsx", b"v1")})
     bob.post(f"/p/{pid}/log", data={"csrf": _csrf(page.text), "kind": "finding", "text": "Slide 7 shows the old target", "reason": "model v2"})
     page = alice.get(f"/p/{pid}")
-    assert "Model.xlsx" in page.text and "Waiting for review (1)" in page.text
-    item_id = re.search(rf"/p/{pid}/log/([0-9a-f-]+)/review", page.text).group(1)
-    alice.post(f"/p/{pid}/log/{item_id}/review", data={"csrf": _csrf(page.text), "action": "accept", "expected_revision": "1"})
-    page = alice.get(f"/p/{pid}")
-    assert "Waiting for review" not in page.text
-    assert "Slide 7 shows the old target" in page.text.split('id="brief"')[1]  # now in the context brief
+    assert "Model.xlsx" in page.text and "waiting on you" in page.text  # shown in the shared session
+    log = alice.get(f"/p/{pid}?view=log")
+    assert "Waiting for review (1)" in log.text
+    item_id = re.search(rf"/p/{pid}/log/([0-9a-f-]+)/review", log.text).group(1)
+    r = alice.post(f"/p/{pid}/log/{item_id}/review", data={"csrf": _csrf(log.text), "action": "accept", "expected_revision": "1"},
+                   headers={"referer": f"http://testserver/p/{pid}?view=log"}, follow_redirects=False)
+    assert r.headers["location"].startswith(f"/p/{pid}?view=log")  # back to the view you were on
+    assert "Waiting for review" not in alice.get(f"/p/{pid}?view=log").text
+    setup = alice.get(f"/p/{pid}?view=setup").text
+    assert "Slide 7 shows the old target" in setup.split('id="brief"')[1]  # now in the context brief
 
 
 def test_forms_without_csrf_are_rejected(app):
@@ -71,7 +75,7 @@ def test_forms_without_csrf_are_rejected(app):
     pid = _project_id(c)
     r = c.post(f"/p/{pid}/log", data={"csrf": "wrong", "text": "x"}, follow_redirects=False)
     assert r.status_code == 303 and "err=" in r.headers["location"]
-    assert "Nothing accepted or open yet" in c.get(f"/p/{pid}").text
+    assert "Nothing recorded yet" in c.get(f"/p/{pid}?view=log").text
     # JSON API with only the cookie (no bearer) also needs the CSRF header.
     assert c.post(f"/v1/projects/{pid}/log", json={"text": "x"}).status_code == 401
 
@@ -144,5 +148,6 @@ def test_project_page_uses_plain_words(app):
     html = c.get(f"/p/{pid}").text
     assert re.search(r'<time datetime="\d{4}-\d\d-\d\dT[\d:]+Z">[A-Z][a-z]{2} \d{1,2}, \d{4}, \d\d:\d\d UTC</time>', html)
     assert not re.search(r">\s*\d{4}-\d\d-\d\dT", html)  # no bare ISO text
-    assert "on the web" in html and "via web" not in html and "via api" not in html
+    versions = c.get(f"/p/{pid}?tab=versions").text
+    assert "on the web" in versions and "via web" not in versions + html and "via api" not in versions + html
     assert not re.search(r">r\d+<", html) and "Revision " not in html

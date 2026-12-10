@@ -1,174 +1,536 @@
 {% extends "base.html" %}
 {% block title %}{{ state.name }} - Relay{% endblock %}
-{% block content %}
-<h1>{{ state.name }}</h1>
-<p class="muted">You are {{ state.your_role }} ·
-  members: {% for m in state.members %}{{ m.name }} ({{ m.role }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
+{% block bodyclass %}wb-body{% endblock %}
+{% block head %}
+<style>
+  .wb-body { --wb-bg:#EEF0F3; --wb-panel:#fff; --wb-soft:#F7F8FA; --wb-line:#E2E5EA; --wb-ink:#16181D; --wb-ink2:#3A404B; --wb-muted:#5B6270;
+    --wb-accent:#2F5BD3; --wb-accent-soft:#E8EEFC; --wb-accent-ink:#2445A8; --wb-amber-soft:#FDF0DC; --wb-amber-ink:#8A4B00;
+    --wb-green-soft:#E3F3EA; --wb-green-ink:#1B6B43; --wb-ai-soft:#F0E9FB; --wb-ai-ink:#5B3A99; --wb-hover:#F1F3F6;
+    background:var(--wb-bg); color:var(--wb-ink); }
+  @media (prefers-color-scheme: dark) {
+    .wb-body { --wb-bg:#0F1115; --wb-panel:#171A20; --wb-soft:#1C2027; --wb-line:#2A2F37; --wb-ink:#E8EAED; --wb-ink2:#C7CBD2; --wb-muted:#9AA1AD;
+      --wb-accent:#8AB4F8; --wb-accent-soft:#1F2A40; --wb-accent-ink:#A9C7FA; --wb-amber-soft:#3A2A12; --wb-amber-ink:#F2C27A;
+      --wb-green-soft:#14301F; --wb-green-ink:#8BD3A8; --wb-ai-soft:#2A2140; --wb-ai-ink:#CDB4F6; --wb-hover:#20242B; }
+  }
+  .wb { min-height:100vh; display:flex; flex-direction:column; font:14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wb * { box-sizing:border-box; }
+  .wb a { color:var(--wb-accent); text-decoration:none; } .wb a:hover { text-decoration:underline; }
+  .wb .mono { font-family: ui-monospace, "JetBrains Mono", Consolas, monospace; font-size:.92em; }
+  .wb .muted { color:var(--wb-muted); font-size:12.5px; }
+  .wb h1, .wb h2, .wb h3 { margin:0; border:0; padding:0; }
+  .wb .sec { font-size:11px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--wb-muted); margin:0 0 6px; }
+  .wb .pill { display:inline-block; font-size:11px; font-weight:500; padding:1px 8px; border-radius:999px; white-space:nowrap; border:0; }
+  .wb .amber { background:var(--wb-amber-soft); color:var(--wb-amber-ink); }
+  .wb .green { background:var(--wb-green-soft); color:var(--wb-green-ink); }
+  .wb .blue { background:var(--wb-accent-soft); color:var(--wb-accent-ink); }
+  .wb .grey { background:var(--wb-hover); color:var(--wb-muted); }
+  .wb .btn { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--wb-line); background:var(--wb-panel); color:var(--wb-ink); border-radius:6px; padding:5px 12px; font:inherit; font-size:13px; min-height:32px; cursor:pointer; text-decoration:none; }
+  .wb .btn:hover { background:var(--wb-hover); text-decoration:none; }
+  .wb .btn.pri { background:var(--wb-accent); border-color:var(--wb-accent); color:#fff; }
+  @media (prefers-color-scheme: dark) { .wb .btn.pri { color:#0F1115; } }
+  .wb .btn:focus-visible, .wb a:focus-visible, .wb input:focus-visible, .wb textarea:focus-visible, .wb select:focus-visible { outline:2px solid var(--wb-accent); outline-offset:2px; }
+  .wb input[type=text], .wb input[type=email], .wb textarea, .wb select { width:100%; font:inherit; font-size:14px; padding:8px 10px; border:1px solid var(--wb-line); border-radius:8px; background:var(--wb-panel); color:var(--wb-ink); }
+  .wb input[type=file] { font-size:12.5px; color:var(--wb-muted); max-width:100%; }
+  .wb table { border-collapse:collapse; width:100%; }
+  .wb td, .wb th { padding:6px 8px; text-align:left; border-bottom:1px solid var(--wb-line); vertical-align:top; font-size:13px; }
+  .wb th { font-weight:500; color:var(--wb-muted); font-size:12px; }
+  .wb form { margin:0; }
+  .wb .av { width:28px; height:28px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px; font-weight:600; flex:none; }
+  .wb .av.person { background:var(--wb-accent-soft); color:var(--wb-accent-ink); }
+  .wb .av.ai { background:var(--wb-ai-soft); color:var(--wb-ai-ink); }
+  .wb .av.relay { background:var(--wb-amber-soft); color:var(--wb-amber-ink); }
+  .wb .card { border:1px solid var(--wb-line); border-radius:8px; background:var(--wb-panel); padding:12px 14px; margin-top:6px; }
 
-{% if new_token %}
-<div class="card"><strong>New access token. Copy it now; it won't be shown again.</strong>
-  <div class="secret"><code id="newtok">{{ new_token }}</code></div>
-  <p class="muted">Use it as <code>Authorization: Bearer &lt;token&gt;</code> in your AI connector or the folder helper.</p></div>
-{% endif %}
-{% if new_invite %}
-<div class="card"><strong>Invite link (single use, expires in {{ invite_hours }} hours):</strong>
-  <div class="secret"><code>{{ new_invite }}</code></div></div>
-{% endif %}
+  .wb-top { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:10px 18px; background:var(--wb-panel); border-bottom:1px solid var(--wb-line); }
+  .wb-cols { display:flex; flex-wrap:wrap; flex:1 1 auto; }
+  .wb-nav { flex:1 1 220px; max-width:264px; background:var(--wb-panel); border-right:1px solid var(--wb-line); padding:16px 12px; display:flex; flex-direction:column; gap:20px; }
+  .wb-nav .wb-row { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:6px; color:var(--wb-ink); font-size:13px; }
+  .wb-nav a.row:hover { background:var(--wb-hover); text-decoration:none; }
+  .wb-nav .wb-row.on { background:var(--wb-accent-soft); }
+  .wb-nav .sub { padding:0 8px 4px 44px; font-size:12px; color:var(--wb-muted); }
+  .wb-center { flex:999 1 560px; min-width:0; display:flex; flex-direction:column; background:var(--wb-soft); max-width:none; margin:0; padding:0; }
+  .wb-head { padding:14px 28px; border-bottom:1px solid var(--wb-line); background:var(--wb-panel); display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  .wb-head h1 { font-size:17px; font-weight:600; }
+  .wb-body-in { flex:1 1 auto; padding:6px 28px 24px; width:100%; max-width:880px; }
+  .wb-flash { margin:12px 28px 0; padding:8px 12px; border-radius:8px; background:var(--wb-green-soft); color:var(--wb-green-ink); font-size:13px; max-width:824px; }
+  .wb-flash.err { background:var(--wb-amber-soft); color:var(--wb-amber-ink); }
+  .wb-day { display:flex; align-items:center; gap:10px; margin:16px 0 2px; color:var(--wb-muted); font-size:12px; }
+  .wb-day::after { content:""; flex:1; height:1px; background:var(--wb-line); }
+  .wb-ev { display:flex; gap:12px; padding:12px 0; }
+  .wb-ev .who { font-weight:600; font-size:13px; }
+  .wb-ev p { margin:4px 0 0; }
+  .wb-line { display:flex; gap:12px; align-items:center; padding:5px 0 5px 40px; color:var(--wb-muted); font-size:13px; }
+  .wb-compose { padding:14px 28px 18px; border-top:1px solid var(--wb-line); background:var(--wb-panel); position:sticky; bottom:0; }
+  .wb-insp { flex:1 1 320px; max-width:420px; background:var(--wb-panel); border-left:1px solid var(--wb-line); padding:0 20px 24px; }
+  .wb-tabs { display:flex; gap:16px; border-bottom:1px solid var(--wb-line); margin-top:12px; }
+  .wb-tabs a { padding:9px 2px; color:var(--wb-muted); border-bottom:2px solid transparent; font-size:13px; }
+  .wb-tabs a.on { color:var(--wb-ink); border-bottom-color:var(--wb-accent); font-weight:500; }
+  .wb-tabs a:hover { text-decoration:none; color:var(--wb-ink); }
+  .wb-chk { display:flex; gap:10px; align-items:flex-start; padding:8px 0; border-bottom:1px solid var(--wb-line); font-size:13px; }
+  .wb-chk button { flex:none; width:20px; height:20px; margin-top:1px; border:1.5px solid var(--wb-muted); border-radius:4px; background:var(--wb-panel); padding:0; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; color:#fff; }
+  .wb-chk button[aria-pressed=true] { background:var(--wb-accent); border-color:var(--wb-accent); }
+  .wb-chk.done .what { text-decoration:line-through; color:var(--wb-muted); }
+  .wb-why { margin-top:10px; padding:10px 12px; border-radius:8px; background:var(--wb-soft); font-size:13px; color:var(--wb-ink2); }
+  .wb details > summary { cursor:pointer; color:var(--wb-accent); font-size:13px; list-style:none; }
+  .wb details > summary::-webkit-details-marker { display:none; }
+  .wb .stack { display:flex; flex-direction:column; gap:8px; }
+  .wb .secret { word-break:break-all; background:var(--wb-soft); padding:8px; border-radius:6px; border:1px dashed var(--wb-amber-ink); }
+  .wb .setup-card { border:1px solid var(--wb-line); border-radius:10px; background:var(--wb-panel); padding:16px 18px; margin-top:14px; }
+  .wb .setup-card h2 { font-size:15px; font-weight:600; margin-bottom:6px; }
+  @media (max-width: 680px) {
+    .wb-nav, .wb-insp { max-width:none; border:0; }
+    .wb-body-in, .wb-head, .wb-compose { padding-left:16px; padding-right:16px; }
+    .wb-flash { margin-left:16px; margin-right:16px; }
+  }
+</style>
+{% endblock %}
 
-<h2>Files</h2>
-{% if state.files %}
-<div class="scroll"><table>
-  <tr><th>File</th><th>Version</th><th>Last upload</th><th>Editing</th><th></th></tr>
-  {% for f in state.files %}
-  <tr>
-    <td><a href="/p/{{ state.project_id }}/files/{{ f.artifact_id }}/download">{{ f.name }}</a>
-      {% if f.analysis_status == "failed" %}<br><span class="muted">Could not read this file's contents.</span>{% endif %}
-      {% if f.analysis_summary %}<br><span class="muted">{{ f.analysis_summary }}</span>{% endif %}</td>
-    <td>v{{ f.version }}</td>
-    <td>{{ f.uploaded_by }}<br><span class="muted">{{ f.uploaded_at | when }} {{ f.uploaded_via | source }}</span>{% if f.note %}<br><span class="muted">"{{ f.note }}"</span>{% endif %}</td>
-    <td>{% if f.editing %}<span class="tag draft">{{ f.editing.by }}</span>{% else %}<span class="muted">nobody</span>{% endif %}</td>
-    <td>{% if can_write %}
-      <form method="post" action="/p/{{ state.project_id }}/files" enctype="multipart/form-data">
-        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ f.version }}">
-        <input type="file" name="file" required> <input type="text" name="note" placeholder="What changed? (optional)" maxlength="500">
-        <button type="submit">Upload new version</button>
-      </form>
-      <form class="inline" method="post" action="/p/{{ state.project_id }}/editing/{{ f.artifact_id }}">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        {% if f.editing and f.editing.by == user.display_name %}<input type="hidden" name="release" value="true"><button class="secondary" type="submit">I'm done editing</button>
-        {% elif not f.editing %}<button class="secondary" type="submit">I'm editing this</button>{% endif %}
-      </form>
-    {% endif %}</td>
-  </tr>
-  {% endfor %}
-</table></div>
-{% else %}<p class="muted">No files yet.</p>{% endif %}
+{% macro avatar(w) %}<span class="av {{ w.kind }}" aria-hidden="true">{{ w.initials }}</span>{% endmacro %}
+
+{% macro review_buttons(item_id, revision, can_write) %}
 {% if can_write %}
-<form method="post" action="/p/{{ state.project_id }}/files" enctype="multipart/form-data" class="row">
-  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="0">
-  <label>Add a new file<br><input type="file" name="file" required></label>
-  <label>Note<br><input type="text" name="note" maxlength="500"></label>
-  <div style="flex:0 0 auto"><button type="submit">Upload</button></div>
+<form method="post" action="/p/{{ state.project_id }}/log/{{ item_id }}/review" style="display:flex; gap:8px; flex-wrap:wrap">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_revision" value="{{ revision }}">
+  <button class="btn" name="action" value="reject" type="submit">Decline</button>
+  <button class="btn pri" name="action" value="accept" type="submit">Agree</button>
 </form>
 {% endif %}
+{% endmacro %}
 
-<h2>Project log</h2>
-{% set drafts = items | selectattr("status", "equalto", "draft") | list %}
-{% if drafts %}
-<h3>Waiting for review ({{ drafts|length }})</h3>
-{% for it in drafts %}
-<div class="card">
-  <span class="tag draft">draft</span> <strong>#{{ it.number }}</strong> {{ it.kind | replace("_", " ") }} by {{ it.author }} {{ it.via | source }}
-  <p>{{ it.text }}</p>{% if it.reason %}<p class="muted">Reason: {{ it.reason }}</p>{% endif %}
+{% macro place_row(p) %}
+<div class="wb-chk {% if p.done %}done{% endif %}">
   {% if can_write %}
-  <form method="post" action="/p/{{ state.project_id }}/log/{{ it.id }}/review" class="row">
-    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_revision" value="{{ it.item_revision }}">
-    <input type="text" name="reason" placeholder="Why (optional)">
-    <div style="flex:0 0 auto"><button name="action" value="accept" type="submit">Accept</button>
-    <button class="secondary" name="action" value="reject" type="submit">Reject</button></div>
+  <form method="post" action="/p/{{ state.project_id }}/stale/{{ p.item_id }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ p.key }}">
+    {% if not p.done %}<input type="hidden" name="done" value="true">{% endif %}
+    <button type="submit" aria-pressed="{{ 'true' if p.done else 'false' }}" aria-label="{{ 'Mark as not fixed' if p.done else 'Mark as fixed' }}: {{ p.document }} {{ p.place }}">{% if p.done %}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>{% endif %}</button>
   </form>
   {% endif %}
+  <span class="what">{{ p.document }} {{ p.place }} says <span class="mono">{{ p.matched_text }}</span>
+    <br><span class="muted">{% if p.confidence == "definite" %}should be {{ p.suggested }}{% else %}check this one: it may be a different year or case{% endif %}</span></span>
 </div>
-{% endfor %}
-{% endif %}
+{% endmacro %}
 
-<div class="scroll"><table>
-  <tr><th>#</th><th>Item</th><th>Status</th><th>By</th></tr>
-  {% for it in items if it.status != "draft" %}
-  <tr>
-    <td>{{ it.number }}</td>
-    <td><strong>{{ it.kind | replace("_", " ") }}:</strong> {{ it.text }}{% if it.reason %}<br><span class="muted">Reason: {{ it.reason }}</span>{% endif %}
-      {% if it.review_reason %}<br><span class="muted">Review: {{ it.review_reason }}</span>{% endif %}</td>
-    <td><span class="tag {{ it.status }}">{{ it.status }}</span>
-      {% if can_write and it.status == "open" %}
-      <form method="post" action="/p/{{ state.project_id }}/log/{{ it.id }}/review"><input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="expected_revision" value="{{ it.item_revision }}"><button class="secondary" name="action" value="resolve" type="submit">Resolve</button></form>
-      {% endif %}</td>
-    <td>{{ it.author }}{% if it.via == "connector" %}<br><span class="muted">via AI connector</span>{% elif it.via == "system" %}<br><span class="muted">automatic check</span>{% endif %}<br><span class="muted">{{ it.created_at | when }}</span></td>
-  </tr>
-  {% else %}<tr><td colspan="4" class="muted">Nothing accepted or open yet.</td></tr>
-  {% endfor %}
-</table></div>
+{% block layout %}
+<div class="wb">
+  <header class="wb-top">
+    <a href="/" style="display:flex; align-items:center; gap:8px; color:var(--wb-ink); font-weight:600; font-size:15px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--wb-accent)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10a3 3 0 0 1 0 6H8"/><path d="M8 17h12"/><path d="M17 14l3 3-3 3"/></svg>Relay</a>
+    <span style="color:var(--wb-muted)">/</span>
+    <span style="font-size:14px">{{ state.name }}</span>
+    <span class="pill grey">{{ state.your_role }}</span>
+    <span style="flex:1 1 auto"></span>
+    <span style="display:flex; align-items:center; gap:6px">
+      {% for m in nav.people %}<span class="av person" title="{{ m.name }}" style="width:26px; height:26px">{{ m.initials }}</span>{% endfor %}
+      {% for m in nav.people if m.editing %}<span class="muted" style="margin-left:6px">{{ m.name }} is editing {{ m.editing }}</span>{% endfor %}
+    </span>
+    <span class="muted">{{ user.display_name }}</span>
+    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Log out</button></form>
+  </header>
 
-{% if can_write %}
-<form method="post" action="/p/{{ state.project_id }}/log" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="row">
-    <label>Type<br><select name="kind"><option value="finding">Finding</option><option value="decision">Decision</option><option value="open_item">Open item</option></select></label>
-    <label style="flex:0 0 auto"><input type="checkbox" name="accept_now" value="true"> Record as accepted</label>
-  </div>
-  <p><label>What<br><textarea name="text" required maxlength="5000"></textarea></label></p>
-  <p><label>Why<br><input type="text" name="reason" maxlength="5000"></label></p>
-  <button type="submit">Add to log</button>
-</form>
-{% endif %}
+  <div class="wb-cols">
+    <nav class="wb-nav" id="wb-nav" aria-label="Project">
+      <div>
+        <p class="sec">Views</p>
+        <a class="wb-row {% if view == 'session' %}on{% endif %}" href="/p/{{ state.project_id }}{% if inspector %}?file={{ inspector.file.artifact_id }}{% endif %}">
+          <span style="flex:1">Shared session</span></a>
+        <a class="wb-row {% if view == 'log' %}on{% endif %}" href="/p/{{ state.project_id }}?view=log">
+          <span style="flex:1">Decisions and notes</span>{% if nav.waiting %}<span class="pill blue">{{ nav.waiting }} waiting</span>{% endif %}</a>
+        <a class="wb-row {% if view == 'setup' %}on{% endif %}" href="/p/{{ state.project_id }}?view=setup">
+          <span style="flex:1">People and setup</span></a>
+      </div>
 
-<h2>Context brief</h2>
-<p class="muted">Paste this into any AI that isn't connected. Drafts are left out.
-{% for r in receipts %}<br>Last retrieved by {{ r.who }} {{ r.via | source }}: {{ r.at | when }}{% endfor %}</p>
-<textarea id="brief" readonly style="min-height:220px">{{ brief }}</textarea>
-<p><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('brief').value).then(()=>{this.textContent='Copied'})">Copy brief</button></p>
+      <div>
+        <p class="sec">Files</p>
+        {% for f in nav.files %}
+        <a class="wb-row {% if inspector and inspector.file.artifact_id == f.artifact_id %}on{% endif %}" href="/p/{{ state.project_id }}?{% if view != 'session' %}view={{ view }}&amp;{% endif %}file={{ f.artifact_id }}">
+          <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ f.name }}</span>
+          {% if f.stale_here %}<span class="pill amber">{{ f.stale_here }} out of date</span>
+          {% elif f.editing %}<span class="pill green">{{ f.editing.by }} editing</span>
+          {% else %}<span class="mono muted">v{{ f.version }}</span>{% endif %}
+        </a>
+        {% else %}<p class="muted" style="margin:0 8px">No files yet.</p>{% endfor %}
+        {% if can_write %}
+        <details style="margin:8px 8px 0">
+          <summary>+ Add a file</summary>
+          <form method="post" action="/p/{{ state.project_id }}/files" enctype="multipart/form-data" class="stack" style="margin-top:8px">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="0">
+            <label class="muted">File<br><input type="file" name="file" required></label>
+            <label class="muted">What is it? (optional)<br><input type="text" name="note" maxlength="500"></label>
+            <button class="btn pri" type="submit">Upload</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
 
-<h2>Recent changes</h2>
-<div class="scroll"><table>
-  {% for e in events %}<tr><td>{{ e.summary }}</td><td class="muted">{{ e.at | when }} {{ e.via | source }}</td></tr>{% endfor %}
-</table></div>
+      <div>
+        <p class="sec">People and their AIs</p>
+        {% for m in nav.people %}
+        <div class="wb-row"><span class="av person">{{ m.initials }}</span><span style="flex:1">{{ m.name }}{% if m.user_id == user.id|string %} (you){% endif %}</span><span class="muted">{{ m.role }}</span></div>
+        <div class="sub">{% if m.editing %}Editing {{ m.editing }}. {% endif %}{% if m.ai_read_at %}AI last read {{ m.ai_read_at | clock }}{% else %}AI not connected yet{% endif %}</div>
+        {% endfor %}
+      </div>
+    </nav>
 
-<h2>Connections</h2>
-<p class="muted">Access tokens let your AI connector or the folder helper reach this project only. Read-only unless you allow writes. AI writes always arrive as drafts for a person to review.</p>
-{% if tokens %}
-<div class="scroll"><table>
-  <tr><th>Name</th><th>Access</th><th>Last used</th><th>Expires</th><th></th></tr>
-  {% for t in tokens %}
-  <tr><td>{{ t.name }}</td><td>{{ "read and write" if t.can_write else "read only" }}</td><td>{{ t.last_used_at | when("never") }}</td><td>{{ t.expires_at | when("never") }}</td>
-    <td>{% if t.revoked %}<span class="muted">revoked</span>{% else %}
-      <form method="post" action="/p/{{ state.project_id }}/tokens/{{ t.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">Revoke</button></form>{% endif %}</td></tr>
-  {% endfor %}
-</table></div>
-{% endif %}
-<form method="post" action="/p/{{ state.project_id }}/tokens" class="row">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>Token name<br><input type="text" name="name" value="Claude connector" maxlength="100"></label>
-  {% if can_write %}<label style="flex:0 0 auto"><input type="checkbox" name="can_write" value="true"> Allow writes</label>{% endif %}
-  <div style="flex:0 0 auto"><button type="submit">Create token</button></div>
-</form>
+    <main class="wb-center">
+      {% if msg %}<div class="wb-flash" role="status">{{ msg }}</div>{% endif %}
+      {% if err %}<div class="wb-flash err" role="alert">{{ err }}</div>{% endif %}
 
-<h2>Members</h2>
-<div class="scroll"><table>
-  <tr><th>Name</th><th>Role</th><th></th></tr>
-  {% for m in state.members %}
-  <tr><td>{{ m.name }}{% if m.user_id == user.id|string %} (you){% endif %}</td>
-    <td>{% if is_owner %}
-      <form method="post" action="/p/{{ state.project_id }}/members/{{ m.user_id }}/role" class="row">
+      {% if view == "session" %}
+      <div class="wb-head"><h1>Shared session</h1><span class="muted">Everything people and their AIs did in this project, in order.</span></div>
+      <div class="wb-body-in" id="wb-timeline">
+        {% set has_files = nav.files | length > 0 %}
+        {% set has_team = nav.people | length > 1 %}
+        {% set has_ai = nav.people | selectattr("ai_read_at") | list | length > 0 %}
+        {% if not (has_files and has_team and has_ai) %}
+        <div class="setup-card">
+          <h2>Start here</h2>
+          <ul style="margin:6px 0 0; padding:0; list-style:none; line-height:2">
+            <li>{{ "✓" if has_files else "○" }} Add your files with <strong>+ Add a file</strong> on the left.</li>
+            <li>{{ "✓" if has_team else "○" }} Invite your teammate under <a href="/p/{{ state.project_id }}?view=setup">People and setup</a>.</li>
+            <li>{{ "✓" if has_ai else "○" }} Connect your AI there too, so it can read this session whenever you ask it about the project.</li>
+          </ul>
+        </div>
+        {% endif %}
+        {% set ns = namespace(day="") %}
+        {% for e in timeline.entries %}
+          {% if e.day != ns.day %}{% set ns.day = e.day %}<div class="wb-day">{{ e.at_iso | day }}</div>{% endif %}
+
+          {% if e.type == "version" %}
+          <div class="wb-ev">{{ avatar(e.who) }}<div style="flex:1; min-width:0">
+            <div><span class="who">{{ e.who.label }}</span> <span class="muted">{% if e.version == 1 %}added a file{% else %}saved a new version{% endif %} · {{ e.at_iso | clock }}</span></div>
+            <div class="card">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
+                <span style="font-weight:600">{{ e.name }}</span><span class="mono muted">{% if e.version > 1 %}v{{ e.version - 1 }} to {% endif %}v{{ e.version }}</span>
+                <span style="flex:1"></span><a href="/p/{{ state.project_id }}?file={{ e.artifact_id }}" style="font-size:13px">Open</a>
+              </div>
+              {% if e.changes %}
+              <div style="overflow-x:auto; margin-top:8px"><table>
+                <tr><th>Cell</th><th>What</th><th>Before</th><th>After</th></tr>
+                {% for c in e.changes %}<tr><td class="mono">{{ c.cell }}</td><td>{{ c.label }}</td><td class="mono">{{ c.before }}</td><td class="mono">{{ c.after }}</td></tr>{% endfor %}
+              </table></div>
+              {% if e.more_changes %}<p class="muted">and {{ e.more_changes }} more change(s)</p>{% endif %}
+              {% elif e.version > 1 and e.summary %}<p class="muted" style="margin-top:6px">{{ e.summary }}</p>{% endif %}
+              {% if e.note %}<div class="wb-why"><strong>Why:</strong> {{ e.note }}</div>
+              {% elif e.version > 1 %}<p class="muted" style="margin-top:8px">No reason given.</p>{% endif %}
+              {% if e.failed %}<p class="muted">Relay couldn't read this file's contents, so it couldn't compare it.</p>{% endif %}
+            </div>
+          </div></div>
+
+          {% elif e.type == "check" %}
+          <div class="wb-ev"><span class="av relay" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 8v5M12 17h.01"/><path d="M10.3 3.9 2 18a2 2 0 0 0 1.7 3h16.6A2 2 0 0 0 22 18L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>
+            <div style="flex:1; min-width:0">
+              <div><span class="who">Relay</span> <span class="muted">checked the other files · {{ e.at_iso | clock }}</span>
+                {% if e.status == "resolved" %}<span class="pill green">all fixed</span>{% endif %}</div>
+              <p>{% if e.to_update %}{{ e.to_update }} place(s) still use the old numbers{% endif %}{% if e.to_update and e.to_check %}, and {% endif %}{% if e.to_check %}{{ e.to_check }} need a person to check{% endif %}.</p>
+              <ul style="margin:6px 0 0; padding-left:18px; font-size:13px; color:var(--wb-ink2)">
+                {% for p in e.places[:4] %}<li {% if p.done %}style="text-decoration:line-through; color:var(--wb-muted)"{% endif %}>{{ p.document }} {{ p.place }} says <span class="mono">{{ p.matched_text }}</span>{% if p.confidence == "definite" %}, should be {{ p.suggested }}{% else %} (check){% endif %}</li>{% endfor %}
+              </ul>
+              <p style="font-size:13px"><a href="/p/{{ state.project_id }}?file={{ e.artifact_id }}&amp;tab=stale">{% if e.places|length > 4 %}See all {{ e.places|length }} in the checklist{% else %}Open the checklist{% endif %}</a></p>
+            </div></div>
+
+          {% elif e.type == "item" %}
+          <div class="wb-ev">{{ avatar(e.who) }}<div style="flex:1; min-width:0">
+            {% if e.kind == "note" %}
+              <div><span class="who">{{ e.who.label }}</span> <span class="muted">{{ e.at_iso | clock }}</span></div>
+              <p style="white-space:pre-wrap">{{ e.text }}</p>
+            {% else %}
+              <div><span class="who">{{ e.who.label }}</span> <span class="muted">{% if e.kind == "decision" %}proposed a decision{% elif e.kind == "finding" %}{% if e.status == "draft" %}drafted{% else %}recorded{% endif %} a finding{% else %}asked a question{% endif %} · {{ e.at_iso | clock }}</span></div>
+              <div class="card">
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:4px">
+                  <span class="muted">{{ e.kind | replace("open_item", "question") | capitalize }} #{{ e.number }}</span>
+                  {% if e.status == "draft" %}<span class="pill blue">{% if e.mine %}waiting on teammates{% else %}waiting on you{% endif %}</span>
+                  {% elif e.status in ("accepted", "resolved") %}<span class="pill green">{{ "agreed" if e.status == "accepted" else "closed" }}</span>
+                  {% elif e.status == "rejected" %}<span class="pill grey">declined</span>
+                  {% else %}<span class="pill amber">open</span>{% endif %}
+                </div>
+                <div>{{ e.text }}</div>
+                {% if e.reason %}<div class="wb-why"><strong>Why:</strong> {{ e.reason }}</div>{% endif %}
+                {% if e.status == "draft" %}<div style="margin-top:10px">{{ review_buttons(e.item_id, e.item_revision, timeline.can_write) }}</div>{% endif %}
+              </div>
+            {% endif %}
+          </div></div>
+
+          {% elif e.type == "caught_up" %}
+          <div class="wb-line"><span class="av ai" style="width:22px; height:22px; font-size:9px" aria-hidden="true">AI</span><span><strong style="color:var(--wb-ink)">{{ e.who.label }}</strong> caught up on the project · {{ e.at_iso | clock }}</span></div>
+
+          {% else %}
+          <div class="wb-line"><span>{% if e.prefix_who %}<strong style="color:var(--wb-ink)">{{ e.who.label }}</strong> {% endif %}{{ e.text }} · {{ e.at_iso | clock }}</span></div>
+          {% endif %}
+        {% endfor %}
+      </div>
+      {% if can_write %}
+      <form class="wb-compose" method="post" action="/p/{{ state.project_id }}/post">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <select name="role">{% for r in ("owner", "editor", "viewer") %}<option value="{{ r }}" {% if r == m.role %}selected{% endif %}>{{ r }}</option>{% endfor %}</select>
-        <button class="secondary" type="submit">Change</button>
+        <label for="wb-note" class="muted" style="display:block; margin-bottom:6px">Leave a note for the team and their AIs. Start with /decision or /question to propose a decision or ask a question.</label>
+        <div style="display:flex; gap:8px; max-width:824px">
+          <input id="wb-note" type="text" name="text" required maxlength="5000" placeholder="Write a note, or /decision Use 16x for the bull case" autocomplete="off">
+          <button class="btn pri" type="submit" style="min-height:40px">Post</button>
+        </div>
       </form>
-    {% else %}{{ m.role }}{% endif %}</td>
-    <td>{% if is_owner or m.user_id == user.id|string %}
-      <form method="post" action="/p/{{ state.project_id }}/members/{{ m.user_id }}/remove">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="secondary" type="submit">{% if m.user_id == user.id|string %}Leave{% else %}Remove{% endif %}</button>
-      </form>{% endif %}</td></tr>
-  {% endfor %}
-</table></div>
-<p class="muted">Workspace owners and admins can also open this project. <a href="/w/{{ state.workspace_id }}">Workspace page</a></p>
+      {% endif %}
 
-{% if is_owner and addable %}
-<form method="post" action="/p/{{ state.project_id }}/members/add" class="row">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>Add from the workspace<br><select name="user_id">{% for m in addable %}<option value="{{ m.user_id }}">{{ m.name }}</option>{% endfor %}</select></label>
-  <label>Role<br><select name="role"><option value="editor">Editor</option><option value="viewer">Viewer</option><option value="owner">Owner</option></select></label>
-  <div style="flex:0 0 auto"><button type="submit">Add</button></div>
-</form>
-{% endif %}
+      {% elif view == "log" %}
+      <div class="wb-head"><h1>Decisions and notes</h1><span class="muted">The project's shared memory. Every connected AI reads what's agreed here.</span></div>
+      <div class="wb-body-in" id="wb-timeline">
+        {% set drafts = items | selectattr("status", "equalto", "draft") | list %}
+        {% if drafts %}
+        <h2 class="sec" style="margin-top:16px">Waiting for review ({{ drafts|length }})</h2>
+        {% for it in drafts %}
+        <div class="card">
+          <div class="muted">{{ it.kind | replace("open_item", "question") | capitalize }} #{{ it.number }} · by {{ it.author }} {{ it.via | source }}</div>
+          <div style="margin-top:4px">{{ it.text }}</div>
+          {% if it.reason %}<div class="wb-why"><strong>Why:</strong> {{ it.reason }}</div>{% endif %}
+          <div style="margin-top:10px">{{ review_buttons(it.id, it.item_revision, can_write) }}</div>
+        </div>
+        {% endfor %}
+        {% endif %}
+        {% for title, kinds in [("Decisions", ["decision"]), ("Open questions and checks", ["open_item"]), ("Findings", ["finding"]), ("Notes", ["note"])] %}
+        {% set sel = items | selectattr("kind", "in", kinds) | rejectattr("status", "equalto", "draft") | list %}
+        {% if sel %}
+        <h2 class="sec" style="margin-top:22px">{{ title }}</h2>
+        {% for it in sel | reverse %}
+        <div class="card" style="display:flex; gap:12px; align-items:flex-start">
+          <div style="flex:1; min-width:0">
+            <div class="muted">#{{ it.number }} · {{ it.author }}{% if it.via == "connector" %}'s AI{% elif it.via == "system" %} (automatic check){% endif %} · {{ it.created_at | when }}</div>
+            {% if it.source and it.source.check %}
+            <div style="margin-top:4px">{% set r = it.reason | replace("Found automatically when ", "") %}Some files still quote old numbers after {{ r[:-1] if r.endswith(".") else r }}.
+              <a href="/p/{{ state.project_id }}?file={{ it.source.model_artifact_id or it.source.artifact_id }}&amp;tab=stale">Open the checklist</a></div>
+            {% else %}
+            <div style="margin-top:4px; white-space:pre-wrap">{{ it.text }}</div>
+            {% endif %}
+            {% if it.reason and it.via != "system" %}<div class="wb-why"><strong>Why:</strong> {{ it.reason }}</div>{% endif %}
+            {% if it.review_reason %}<div class="muted" style="margin-top:6px">Review note: {{ it.review_reason }}</div>{% endif %}
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end">
+            {% if it.status == "open" %}<span class="pill amber">open</span>
+            {% elif it.status == "accepted" %}<span class="pill green">{% if it.kind == "note" %}posted{% else %}agreed{% endif %}</span>
+            {% elif it.status == "resolved" %}<span class="pill green">closed</span>
+            {% else %}<span class="pill grey">declined</span>{% endif %}
+            {% if can_write and it.status == "open" %}
+            <form method="post" action="/p/{{ state.project_id }}/log/{{ it.id }}/review"><input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="expected_revision" value="{{ it.item_revision }}"><button class="btn" name="action" value="resolve" type="submit">Close</button></form>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+        {% endif %}
+        {% endfor %}
+        {% if not items %}<p class="muted" style="margin-top:16px">Nothing recorded yet. Notes, decisions and questions you post in the shared session show up here.</p>{% endif %}
+        {% if can_write %}
+        <details style="margin-top:22px">
+          <summary>Record something directly</summary>
+          <form method="post" action="/p/{{ state.project_id }}/log" class="card stack">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <label class="muted">Type<br><select name="kind"><option value="decision">Decision</option><option value="finding">Finding</option><option value="open_item">Open question</option></select></label>
+            <label class="muted">What<br><textarea name="text" required maxlength="5000" rows="3"></textarea></label>
+            <label class="muted">Why<br><input type="text" name="reason" maxlength="5000"></label>
+            <label class="muted" style="display:flex; gap:8px; align-items:center"><input type="checkbox" name="accept_now" value="true"> Record it as already agreed</label>
+            <div><button class="btn pri" type="submit">Add</button></div>
+          </form>
+        </details>
+        {% endif %}
+      </div>
 
-{% if is_owner %}
-<h2>Invite someone</h2>
-<form method="post" action="/p/{{ state.project_id }}/invite" class="row">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>Role<br><select name="role"><option value="editor">Editor (can upload and write)</option><option value="viewer">Viewer (read only)</option></select></label>
-  <div style="flex:0 0 auto"><button type="submit">Create invite link</button></div>
-</form>
-{% endif %}
+      {% else %}
+      <div class="wb-head"><h1>People and setup</h1><span class="muted">Invite people, connect your AI, and manage access.</span></div>
+      <div class="wb-body-in" id="wb-timeline">
+        {% if new_invite %}
+        <div class="setup-card"><h2>Invite link ready</h2><p class="muted">Send this to your teammate. It works once and expires in {{ invite_hours }} hours.</p><div class="secret mono">{{ new_invite }}</div></div>
+        {% endif %}
+        {% if new_token %}
+        <div class="setup-card"><h2>New access token</h2><p class="muted">Copy it now; it won't be shown again. Use it as <code>Authorization: Bearer &lt;token&gt;</code>.</p><div class="secret mono">{{ new_token }}</div></div>
+        {% endif %}
+
+        <div class="setup-card">
+          <h2>Connect your AI</h2>
+          <p style="margin:0 0 8px">Once connected, your AI reads this project whenever you ask it about the work: what changed, why, and what's out of date.</p>
+          <p class="muted" style="margin:0 0 4px">Connector address</p>
+          <div class="secret mono">{{ base_url }}/mcp</div>
+          <ol style="margin:10px 0 0; padding-left:20px; line-height:1.8; font-size:13px">
+            <li>In Claude, open Settings, then Connectors, then Add custom connector.</li>
+            <li>Paste the address above and click Connect. Claude will warn that it hasn't vetted the connector; that's normal for any custom connector.</li>
+            <li>Sign in to Relay and pick this project.</li>
+          </ol>
+          <details style="margin-top:10px">
+            <summary>Advanced: access tokens</summary>
+            <p class="muted">For the folder helper, or an AI that can't sign in. Tokens reach this project only, and are read-only unless you allow writes. AI writes always arrive as drafts.</p>
+            {% if tokens %}
+            <div style="overflow-x:auto"><table>
+              <tr><th>Name</th><th>Access</th><th>Last used</th><th>Expires</th><th></th></tr>
+              {% for t in tokens %}
+              <tr><td>{{ t.name }}</td><td>{{ "read and write" if t.can_write else "read only" }}</td><td>{{ t.last_used_at | when("never") }}</td><td>{{ t.expires_at | when("never") }}</td>
+                <td>{% if t.revoked %}<span class="muted">revoked</span>{% else %}
+                  <form method="post" action="/p/{{ state.project_id }}/tokens/{{ t.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Revoke</button></form>{% endif %}</td></tr>
+              {% endfor %}
+            </table></div>
+            {% endif %}
+            <form method="post" action="/p/{{ state.project_id }}/tokens" style="display:flex; gap:8px; flex-wrap:wrap; align-items:end; margin-top:8px">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <label class="muted" style="flex:1 1 180px">Token name<br><input type="text" name="name" value="Claude connector" maxlength="100"></label>
+              {% if can_write %}<label class="muted" style="display:flex; gap:6px; align-items:center"><input type="checkbox" name="can_write" value="true"> Allow writes</label>{% endif %}
+              <button class="btn" type="submit">Create token</button>
+            </form>
+          </details>
+        </div>
+
+        <div class="setup-card">
+          <h2>People</h2>
+          <div style="overflow-x:auto"><table>
+            <tr><th>Name</th><th>Role</th><th></th></tr>
+            {% for m in state.members %}
+            <tr><td>{{ m.name }}{% if m.user_id == user.id|string %} (you){% endif %}</td>
+              <td>{% if is_owner %}
+                <form method="post" action="/p/{{ state.project_id }}/members/{{ m.user_id }}/role" style="display:flex; gap:6px">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <select name="role" style="width:auto">{% for r in ("owner", "editor", "viewer") %}<option value="{{ r }}" {% if r == m.role %}selected{% endif %}>{{ r }}</option>{% endfor %}</select>
+                  <button class="btn" type="submit">Change</button>
+                </form>
+              {% else %}{{ m.role }}{% endif %}</td>
+              <td>{% if is_owner or m.user_id == user.id|string %}
+                <form method="post" action="/p/{{ state.project_id }}/members/{{ m.user_id }}/remove">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <button class="btn" type="submit">{% if m.user_id == user.id|string %}Leave{% else %}Remove{% endif %}</button>
+                </form>{% endif %}</td></tr>
+            {% endfor %}
+          </table></div>
+          {% if is_owner %}
+          <form method="post" action="/p/{{ state.project_id }}/invite" style="display:flex; gap:8px; flex-wrap:wrap; align-items:end; margin-top:12px">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <label class="muted" style="flex:1 1 220px">Invite someone as<br><select name="role"><option value="editor">Editor (can upload and write)</option><option value="viewer">Viewer (read only)</option></select></label>
+            <button class="btn pri" type="submit">Create invite link</button>
+          </form>
+          {% if addable %}
+          <form method="post" action="/p/{{ state.project_id }}/members/add" style="display:flex; gap:8px; flex-wrap:wrap; align-items:end; margin-top:12px">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <label class="muted" style="flex:1 1 180px">Add from the workspace<br><select name="user_id">{% for m in addable %}<option value="{{ m.user_id }}">{{ m.name }}</option>{% endfor %}</select></label>
+            <label class="muted" style="flex:0 1 140px">Role<br><select name="role"><option value="editor">Editor</option><option value="viewer">Viewer</option><option value="owner">Owner</option></select></label>
+            <button class="btn" type="submit">Add</button>
+          </form>
+          {% endif %}
+          {% endif %}
+          <p class="muted" style="margin-top:10px">Workspace owners and admins can also open this project. <a href="/w/{{ state.workspace_id }}">Workspace page</a></p>
+        </div>
+
+        <div class="setup-card">
+          <h2>Brief for an AI that isn't connected</h2>
+          <p class="muted">Paste this into any AI chat. Drafts are left out.
+          {% for r in receipts %}<br>Last read by {{ r.who }} {{ r.via | source }}: {{ r.at | when }}{% endfor %}</p>
+          <textarea id="brief" readonly rows="10" class="mono" style="font-size:12px">{{ brief }}</textarea>
+          <p><button class="btn" type="button" onclick="navigator.clipboard.writeText(document.getElementById('brief').value).then(()=>{this.textContent='Copied'})">Copy brief</button></p>
+        </div>
+      </div>
+      {% endif %}
+    </main>
+
+    <aside class="wb-insp" id="wb-inspector" aria-label="Selected file">
+      {% if inspector %}
+      {% set f = inspector.file %}
+      <div style="padding-top:16px">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
+          <h2 style="font-size:15px; font-weight:600">{{ f.name }}</h2>
+          {% if inspector.editing %}<span class="pill green">{{ inspector.editing.by }} editing</span>{% endif %}
+        </div>
+        <p class="muted" style="margin:4px 0 0">Version {{ f.version }} · {{ f.who.label }} · {{ f.uploaded_at | when }}</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px">
+          <a class="btn" href="/p/{{ state.project_id }}/files/{{ f.artifact_id }}/download">Download</a>
+          {% if can_write %}
+          <form method="post" action="/p/{{ state.project_id }}/editing/{{ f.artifact_id }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            {% if inspector.editing and inspector.editing.by == user.display_name %}<input type="hidden" name="release" value="true"><button class="btn" type="submit">I'm done editing</button>
+            {% elif not inspector.editing %}<button class="btn" type="submit">I'm editing this</button>{% endif %}
+          </form>
+          {% endif %}
+        </div>
+        {% if can_write %}
+        <details style="margin-top:10px">
+          <summary>Upload a new version</summary>
+          <form method="post" action="/p/{{ state.project_id }}/files" enctype="multipart/form-data" class="stack" style="margin-top:8px">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ f.version }}">
+            <input type="file" name="file" required aria-label="New version of {{ f.name }}">
+            <label class="muted">What changed, and why?<br><input type="text" name="note" maxlength="500" placeholder="Cut the bull multiple to 16x: 19.2x was above every comp"></label>
+            <button class="btn pri" type="submit">Upload version {{ f.version + 1 }}</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+      {% set base_q = "?" ~ ("view=" ~ view ~ "&" if view != "session" else "") ~ "file=" ~ f.artifact_id %}
+      <nav class="wb-tabs" aria-label="File details">
+        <a class="{% if inspector.tab == 'changes' %}on{% endif %}" href="/p/{{ state.project_id }}{{ base_q }}&amp;tab=changes">Changes</a>
+        <a class="{% if inspector.tab == 'stale' %}on{% endif %}" href="/p/{{ state.project_id }}{{ base_q }}&amp;tab=stale">Out of date{% if inspector.open_places %} ({{ inspector.open_places }}){% endif %}</a>
+        <a class="{% if inspector.tab == 'versions' %}on{% endif %}" href="/p/{{ state.project_id }}{{ base_q }}&amp;tab=versions">Versions</a>
+      </nav>
+
+      {% if inspector.tab == "changes" %}
+        {% if inspector.changes %}
+        <p class="muted" style="margin:10px 0 4px">Version {{ inspector.compared_to }} to {{ f.version }}</p>
+        <div style="overflow-x:auto"><table>
+          <tr><th>Cell</th><th>Before</th><th>After</th></tr>
+          {% for c in inspector.changes %}<tr><td><span class="mono">{{ c.cell }}</span>{% if c.label %}<br><span class="muted">{{ c.label }}</span>{% endif %}</td><td class="mono">{{ c.before }}</td><td class="mono">{{ c.after }}</td></tr>{% endfor %}
+        </table></div>
+        {% elif f.version == 1 %}<p class="muted" style="margin-top:12px">This is the first version, so there's nothing to compare yet.</p>
+        {% elif inspector.summary %}<p class="muted" style="margin-top:12px">{{ inspector.summary }}</p>
+        {% else %}<p class="muted" style="margin-top:12px">No changes Relay can show for this file type.</p>{% endif %}
+        {% if f.note %}<div class="wb-why"><strong>Why it changed:</strong> {{ f.note }}</div>{% endif %}
+        {% if inspector.checked_against %}<p class="muted" style="margin-top:10px">Checked against: {{ inspector.checked_against | join(", ") }}</p>{% endif %}
+
+      {% elif inspector.tab == "stale" %}
+        {% if inspector.places %}
+        <p class="muted" style="margin:10px 0 0">{% if f.is_sheet %}Places in other files that still quote this file's old numbers.{% else %}Places in this file that still quote old numbers.{% endif %} Tick each one once it's fixed.</p>
+        {% for p in inspector.places %}{{ place_row(p) }}{% endfor %}
+        {% else %}<p class="muted" style="margin-top:12px">Nothing out of date.</p>{% endif %}
+
+      {% else %}
+        {% for v in inspector.versions %}
+        <div style="padding:8px 0; border-bottom:1px solid var(--wb-line)">
+          <div style="display:flex; justify-content:space-between; gap:8px"><span><strong>v{{ v.version }}</strong> · {{ v.uploaded_by }}</span><a href="/p/{{ state.project_id }}/files/{{ f.artifact_id }}/download?version={{ v.version }}">Download</a></div>
+          <div class="muted">{{ v.uploaded_at | when }} {{ v.uploaded_via | source }}</div>
+          {% if v.note %}<div style="font-size:13px; margin-top:2px">{{ v.note }}</div>{% endif %}
+          {% if v.analysis_summary %}<div class="muted">{{ v.analysis_summary }}</div>{% endif %}
+        </div>
+        {% endfor %}
+      {% endif %}
+      {% else %}
+      <div style="padding-top:16px"><p class="sec">Files</p><p class="muted">Pick a file on the left to see what changed, what's out of date, and its versions.</p></div>
+      {% endif %}
+    </aside>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Live updates: when anything changes in the project, refresh the three panes in place.
+(function () {
+  const url = "/p/{{ state.project_id }}/live";
+  let stamp = null, busy = false;
+  async function tick() {
+    if (document.hidden || busy) return;
+    busy = true;
+    try {
+      const r = await fetch(url, {credentials: "same-origin", cache: "no-store"});
+      if (!r.ok) return;
+      const s = (await r.json()).stamp;
+      if (stamp !== null && s !== stamp) await refresh();
+      stamp = s;
+    } catch (e) { /* offline for a moment; try again next tick */ }
+    finally { busy = false; }
+  }
+  async function refresh() {
+    const r = await fetch(location.pathname + location.search.replace(/([?&])(msg|err)=[^&]*/g, "$1"), {credentials: "same-origin", cache: "no-store"});
+    if (!r.ok) return;
+    const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+    for (const id of ["wb-nav", "wb-timeline", "wb-inspector"]) {
+      const cur = document.getElementById(id), next = doc.getElementById(id);
+      if (!cur || !next || cur.contains(document.activeElement) || cur.querySelector("details[open]")) continue;
+      cur.innerHTML = next.innerHTML;
+      window.relayTimes(cur);
+    }
+  }
+  setInterval(tick, 4000);
+  document.addEventListener("visibilitychange", tick);
+  tick();
+})();
+</script>
 {% endblock %}

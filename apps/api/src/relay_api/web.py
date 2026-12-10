@@ -6,17 +6,20 @@ import hmac
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode, urlparse, parse_qsl
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import services as svc
+from . import workbench as wb
 from .api import CSRF_COOKIE, DB, SESSION_COOKIE
 from .errors import AppError, Unauthorized
+from .models import ContextReceipt
 
 router = APIRouter(include_in_schema=False)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -43,12 +46,23 @@ def _when(iso: str | None, empty: str = "") -> Markup:
     return Markup('<time datetime="{}">{}</time>').format(iso, text)
 
 
+def _stamp(iso: str | None, fmt: str) -> Markup:
+    """A <time> the page script shows as a local clock time ("time") or day ("day")."""
+    if not iso:
+        return Markup("")
+    dt = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(timezone.utc)
+    text = f"{dt:%H:%M} UTC" if fmt == "time" else f"{dt:%a} {dt:%b} {dt.day}"
+    return Markup('<time datetime="{}" data-fmt="{}">{}</time>').format(iso, fmt, text)
+
+
 def _source(via: str | None) -> str:
     return SOURCE_LABELS.get(via or "", f"via {via}" if via else "")
 
 
 templates.env.filters["when"] = _when
 templates.env.filters["source"] = _source
+templates.env.filters["clock"] = lambda iso: _stamp(iso, "time")
+templates.env.filters["day"] = lambda iso: _stamp(iso, "day")
 
 
 def _csrf(request: Request) -> str:
@@ -191,35 +205,56 @@ def create_project(request: Request, name: str = Form(...), workspace_id: str = 
         return _back("/", err=e.message)
 
 
+VIEWS = ("session", "log", "setup")
+
+
 def _project_page(request: Request, db: Session, actor: svc.Actor, project_id: str, extra: dict | None = None):
+    """The Workbench: navigation on the left, one of three views in the middle (the shared
+    session, the log, setup), and the selected file on the right."""
+    extra = dict(extra or {})
+    q = request.query_params
+    view = extra.pop("view", None) or (q.get("view") if q.get("view") in VIEWS else "session")
     state = svc.get_state(db, actor, project_id)
-    ctx = svc.get_context(db, actor, project_id, include_drafts=False)
-    addable = []
-    if state["your_role"] == "owner":
-        try:
-            in_project = {m["user_id"] for m in state["members"]}
-            addable = [m for m in svc.get_workspace(db, actor, state["workspace_id"])["members"] if m["user_id"] not in in_project]
-        except AppError:
-            addable = []  # a guest owner who isn't in the workspace can still use invite links
-    items = svc.list_log(db, actor, project_id)
-    return _render(
-        request,
-        "project.html",
-        {
-            "user": actor.user,
-            "state": state,
-            "items": items,
-            "brief": ctx["brief_markdown"],
-            "events": svc.events_since(db, actor, project_id, max(0, state["revision"] - 25), 25)["events"][::-1],
+    nav = wb.navigation(db, actor, project_id)
+    ctx = {
+        "user": actor.user,
+        "state": state,
+        "nav": nav,
+        "view": view,
+        "can_write": state["your_role"] in ("owner", "editor"),
+        "is_owner": state["your_role"] == "owner",
+        "base_url": request.app.state.settings.base_url,
+        "inspector": wb.inspector(db, actor, project_id, q.get("file"), q.get("tab", "changes")),
+    }
+    if view == "session":
+        ctx["timeline"] = wb.timeline(db, actor, project_id)
+    elif view == "log":
+        ctx["items"] = svc.list_log(db, actor, project_id)
+    else:
+        addable = []
+        if state["your_role"] == "owner":
+            try:
+                in_project = {m["user_id"] for m in state["members"]}
+                addable = [m for m in svc.get_workspace(db, actor, state["workspace_id"])["members"] if m["user_id"] not in in_project]
+            except AppError:
+                addable = []  # a guest owner who isn't in the workspace can still use invite links
+        ctx |= {
+            "brief": svc.get_context(db, actor, project_id, include_drafts=False)["brief_markdown"],
             "tokens": svc.list_access_tokens(db, actor, project_id),
             "receipts": svc.last_receipts(db, actor, project_id),
-            "can_write": state["your_role"] in ("owner", "editor"),
-            "is_owner": state["your_role"] == "owner",
-            "base_url": request.app.state.settings.base_url,
             "addable": addable,
-            **(extra or {}),
-        },
-    )
+        }
+    return _render(request, "project.html", ctx | extra)
+
+
+def _return_to(request: Request, project_id: str) -> str:
+    """After a form on the project page, go back to the view, file and tab the person was on."""
+    ref = urlparse(request.headers.get("referer", ""))
+    base = f"/p/{project_id}"
+    if ref.path == base and (not ref.netloc or ref.netloc == request.url.netloc):
+        q = [(k, v) for k, v in parse_qsl(ref.query) if k in ("view", "file", "tab")]
+        return base + (f"?{urlencode(q)}" if q else "")
+    return base
 
 
 @router.get("/p/{project_id}", response_class=HTMLResponse)
@@ -242,10 +277,10 @@ def _post(request: Request, db: Session, project_id: str, csrf: str, fn, ok: str
         result = fn(actor)
         if isinstance(result, Response):
             return result
-        return _back(f"/p/{project_id}", msg=ok)
+        return _back(_return_to(request, project_id), msg=ok)
     except AppError as e:
         db.rollback()
-        return _back(f"/p/{project_id}", err=e.message)
+        return _back(_return_to(request, project_id), err=e.message)
 
 
 @router.post("/p/{project_id}/files")
@@ -267,8 +302,8 @@ def upload_file(
         if hook is not None and r["created"]:
             hook(db, actor, project_id, r)
         if not r["created"]:
-            return _back(f"/p/{project_id}", msg=f"{r['name']} is identical to v{r['version']}; nothing new stored.")
-        return _back(f"/p/{project_id}", msg=f"Uploaded {r['name']} v{r['version']}.")
+            return _back(_return_to(request, project_id), msg=f"{r['name']} is identical to v{r['version']}; nothing new stored.")
+        return _back(_return_to(request, project_id), msg=f"Uploaded {r['name']} v{r['version']}.")
 
     return _post(request, db, project_id, csrf, do, "")
 
@@ -303,6 +338,43 @@ def add_note(
     return _post(request, db, project_id, csrf, lambda a: svc.add_log_item(db, a, project_id, kind, text, reason, None, None, accept_now), "Added to the project log.")
 
 
+COMMANDS = {"/decision": "decision", "/question": "open_item", "/finding": "finding"}
+
+
+@router.post("/p/{project_id}/post")
+def post_to_session(project_id: str, request: Request, text: str = Form(""), csrf: str = Form(""), db: Session = DB):
+    """The note box under the session. Plain text is a note everyone (and every AI) sees.
+    "/decision ..." proposes a decision, "/question ..." opens a question, "/finding ..." drafts a finding."""
+    raw = (text or "").strip()
+    cmd, _, rest = raw.partition(" ")
+    kind = COMMANDS.get(cmd.lower())
+    if kind is None and raw.startswith("/"):
+        return _post(request, db, project_id, csrf, lambda a: _back(_return_to(request, project_id), err="Unknown command. Try /decision, /question or /finding, or just write a note."), "")
+    body = rest.strip() if kind else raw
+    done = {"decision": "Decision proposed. It waits for someone to agree.", "open_item": "Question added.", "finding": "Finding drafted for review."}.get(kind, "Note posted.")
+    return _post(request, db, project_id, csrf, lambda a: svc.add_log_item(db, a, project_id, kind or "note", body), done)
+
+
+@router.post("/p/{project_id}/stale/{item_id}")
+def tick_stale(project_id: str, item_id: str, request: Request, key: str = Form(...), done: bool = Form(False), csrf: str = Form(""), db: Session = DB):
+    return _post(request, db, project_id, csrf, lambda a: svc.tick_stale_place(db, a, project_id, item_id, key, done), "Saved.")
+
+
+@router.get("/p/{project_id}/live")
+def live(project_id: str, request: Request, db: Session = DB):
+    """Polled by the Workbench every few seconds; the page refreshes its panes when this changes."""
+    actor = _actor(request, db)
+    if actor is None:
+        return Response(status_code=401)
+    try:
+        state = svc.get_state(db, actor, project_id)
+    except AppError as e:
+        return Response(status_code=e.status)
+    claims = ",".join(sorted(f"{f['name']}:{f['editing']['by']}" for f in state["files"] if f["editing"]))
+    receipts = db.scalar(select(func.count()).select_from(ContextReceipt).where(ContextReceipt.project_id == svc._uuid(project_id), ContextReceipt.via == "connector"))
+    return {"stamp": f"{state['revision']}|{receipts}|{claims}"}
+
+
 @router.post("/p/{project_id}/log/{item_id}/review")
 def review(
     project_id: str,
@@ -328,7 +400,7 @@ def invite(project_id: str, request: Request, role: str = Form("editor"), csrf: 
 
     def do(actor):
         raw, inv = svc.create_invite(db, actor, project_id, role, s.invite_hours)
-        return _project_page(request, db, actor, project_id, {"new_invite": f"{s.base_url}/invite/{raw}", "invite_hours": s.invite_hours})
+        return _project_page(request, db, actor, project_id, {"view": "setup", "new_invite": f"{s.base_url}/invite/{raw}", "invite_hours": s.invite_hours})
 
     return _post(request, db, project_id, csrf, do, "")
 
@@ -346,7 +418,7 @@ def new_token(
 
     def do(actor):
         raw, _ = svc.create_access_token(db, actor, project_id, name, can_write, s.access_token_days)
-        return _project_page(request, db, actor, project_id, {"new_token": raw})
+        return _project_page(request, db, actor, project_id, {"view": "setup", "new_token": raw})
 
     return _post(request, db, project_id, csrf, do, "")
 

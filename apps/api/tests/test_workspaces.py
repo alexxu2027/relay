@@ -385,8 +385,8 @@ def test_web_workspace_flow(org):
     assert olivia.get(f"/v1/workspaces/{wid}").json()["name"] != "Acme"
     r = c.post("/projects", data={"name": "Web deal", "workspace_id": wid, "csrf": csrf})
     assert "Project created" in r.text
-    proj = c.get(f"/p/{pid}").text
-    assert "Members" in proj and "Workspace page" in proj
+    proj = c.get(f"/p/{pid}?view=setup").text
+    assert "<h2>People</h2>" in proj and "Workspace page" in proj
     r = c.post(f"/p/{pid}/members/{me(mia)}/role", data={"role": "viewer", "csrf": csrf})
     assert "Role changed" in r.text
     r = c.post(f"/w/{wid}/members/{me(mia)}/remove", data={"csrf": csrf})
