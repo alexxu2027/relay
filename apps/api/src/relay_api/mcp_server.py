@@ -7,6 +7,7 @@ through the same services the API uses. Writes always arrive as drafts for a per
 
 from __future__ import annotations
 
+import base64
 import time
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy import select
 
+from . import filelinks
 from . import services as svc
 from .errors import AppError, NotFound
 from .models import Artifact
@@ -30,10 +32,13 @@ INSTRUCTIONS = (
     "get_project_context (or get_changes_since with the last revision you saw). Cite log items "
     "by number (#3) and files by name and version (Model.xlsx v2). Revision numbers are only for "
     "get_changes_since; don't mention them to the user or put them in findings. Drafts are "
-    "provisional. Ask the user before calling "
-    "publish_finding or claim_editing. Never publish secrets or personal information."
+    "provisional. To work on a file, call open_file, edit your own copy, then save_file with a "
+    "plain reason saying what changed and why; collaborators and their AIs see the new version "
+    "and your reason at once. Ask the user before calling publish_finding, claim_editing or "
+    "save_file. Never publish secrets or personal information."
 )
 MAX_EXCERPT = 200
+MAX_INLINE_BYTES = 512 * 1024
 
 
 def build_mcp(app_state) -> FastMCP:
@@ -189,6 +194,76 @@ def build_mcp(app_state) -> FastMCP:
         def fn(db, a):
             art = _artifact(db, a, project_id, file)
             return svc.claim_editing(db, a, project_id, art.id, release)
+
+        return run(fn)
+
+    @mcp.tool()
+    def open_file(project_id: str, file: str, version: int | None = None, include_content: bool = False) -> dict[str, Any]:
+        """Get a project file (default: its current version) to work on. Returns a download_url
+        that works for 15 minutes without signing in: fetch it from your code or file tool to get
+        the exact file. If you can't reach URLs, pass include_content=True to get the file as
+        base64 (files up to 512 KB). Remember the version: save_file needs it as based_on_version."""
+
+        def fn(db, a):
+            art = _artifact(db, a, project_id, file)
+            _, ver = svc.get_version(db, a, project_id, art.id, version)
+            info = svc._version_dict(db, art, ver)
+            out = {
+                "file": art.name,
+                "version": ver.version,
+                "is_current": ver.version == art.current_version,
+                "size_bytes": ver.size,
+                "sha256": ver.sha256,
+                "uploaded_by": info["uploaded_by"],
+                "reason_given": ver.note,
+                "download_url": filelinks.download_link(base, a, project_id, str(art.id), ver.version),
+                "link_minutes": filelinks.LINK_MINUTES,
+            }
+            if include_content:
+                if ver.size > MAX_INLINE_BYTES:
+                    out["content_note"] = f"{art.name} is {ver.size // 1024} KB, over the 512 KB inline limit; use download_url."
+                else:
+                    out["content_base64"] = base64.b64encode(app_state.storage.get(ver.storage_key)).decode()
+            return out
+
+        return run(fn)
+
+    @mcp.tool()
+    def save_file(
+        project_id: str, file: str, based_on_version: int, reason: str, content_base64: str | None = None
+    ) -> dict[str, Any]:
+        """Save your edited copy of a file as its new version. Ask the user first.
+        reason: one or two plain sentences on what you changed and why; everyone sees it.
+        based_on_version: the version you opened (0 for a new file). If someone saved a newer
+        version meanwhile, this fails and nothing is saved: open the new version and redo the edit.
+        Either pass content_base64 (files up to 512 KB), or leave it out to get an upload_url:
+        POST the file bytes to it from your code tool within 15 minutes (raw body or a
+        multipart form with one file). Relay then checks what changed and which other files
+        still quote old numbers, and tells you."""
+        reason = (reason or "").strip()
+        if not reason:
+            raise ToolError("reason is required: say what you changed and why.")
+
+        def fn(db, a):
+            name = svc.clean_filename(file)
+            for f in svc.get_state(db, a, project_id)["files"]:  # match an existing file's exact name
+                if f["name"].lower() == name.lower():
+                    name = f["name"]
+            svc._membership(db, a, project_id, "write")  # fail now, not at upload time
+            if content_base64 is None:
+                return {
+                    "upload_url": filelinks.upload_link(base, a, project_id, name, based_on_version, reason),
+                    "link_minutes": filelinks.LINK_MINUTES,
+                    "how": "POST the file bytes to upload_url (for example requests.post(url, data=open(path, 'rb').read())). "
+                    "The response says the new version and what Relay's change check found.",
+                }
+            try:
+                data = base64.b64decode(content_base64, validate=True)
+            except Exception:
+                raise ToolError("content_base64 is not valid base64.") from None
+            if len(data) > MAX_INLINE_BYTES:
+                raise ToolError("content_base64 is over 512 KB; leave it out and use the upload_url instead.")
+            return filelinks.save(app_state, db, a, project_id, name, based_on_version, reason, data)
 
         return run(fn)
 

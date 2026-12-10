@@ -123,6 +123,36 @@ The owner's vision: working in Relay should feel like everyone, and every AI, is
   - Live updates between two real browsers.
 - **Old project page:** gone. Its forms and routes still exist and are used by the new page.
 
+## 2026-12-10: Step 1 of the shared-session plan: files through the connector
+
+The question: can a chat AI open a project file, change it and save it back with a reason, so a
+teammate's AI sees the change and why with no forwarding? The code side is built; the live try
+with real Claude is next (`docs/file-experiment.md`).
+
+- **New connector tools** (`mcp_server.py`):
+  - `open_file`: file metadata plus a 15-minute download link. It can also give the file inline
+    as base64 (up to 512 KB) for AIs that can't reach links.
+  - `save_file`: needs `based_on_version` and a reason. It takes the file inline, or returns a
+    15-minute upload link the AI's code tool POSTs to (raw body or multipart). The save is a real
+    new version from "<name>'s AI" with the reason as its note, and the change check runs. A stale
+    base fails with the usual conflict and stores nothing. Needs write access (read-only tokens
+    are refused).
+  - The connector instructions now describe the open, edit, save-with-reason loop.
+- **Links** (`filelinks.py`, routes `/dl/<link>` and `/ul/<link>`): signed with
+  `RELAY_LINK_SECRET` (random per start if unset), expire after 15 minutes, and name the
+  connector token that asked. Every use re-checks that token and the person's access, so
+  revoking a token kills its links. An upload link is tied to one file, base version and reason.
+  Uploads through links count toward the upload rate limit.
+- **Decision I made (yours to change):** AI saves are real versions, not drafts, because
+  versions are never overwritten and the older one stays one click away. Step 2 adds "agree or
+  discuss" on AI saves.
+- **Checked:** 8 new tests in `test_connector.py` (link works and matches the bytes, inline
+  content, tampered, wrong-kind and expired links refused, revoke kills links, Bob's AI saves and
+  Alice's AI and the timeline see it with the reason, stale base refused by link and inline, no
+  write access or no reason refused, new file). 277 tests pass.
+- **Not checked:** anything with real Claude. Whether claude.ai's code tool can reach the tunnel
+  address is the main unknown.
+
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).

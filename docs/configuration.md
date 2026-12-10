@@ -74,6 +74,7 @@ A backup can be restored into a different storage backend (for example, local di
 |---|---|---|
 | `RELAY_LOG_FORMAT` | `text` | `json` writes one JSON object per line, for a log service. |
 | `RELAY_ADMIN_TOKEN` | none | Turns on `/v1/admin/stats` (send it as `Authorization: Bearer`). Without it, the page answers 404. Use a long random value. |
+| `RELAY_LINK_SECRET` | random at startup | Signs the 15-minute file links the connector hands out (`open_file`, `save_file`). Without it, links stop working when the app restarts, and several app processes would not accept each other's links. Use a long random value. |
 
 Every request writes one log line: request id, method, path (without the query string), status, time taken and user id. Headers, cookies, query strings and request bodies are never logged, and database errors hide their values. An unexpected crash returns `500 internal` with a request id and no internal details. The full trace goes to the log under the same id.
 

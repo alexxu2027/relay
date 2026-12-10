@@ -2,6 +2,7 @@
 Live AI hosts (Claude etc.) are a separate human test (docs/connection-test-checklist.md)."""
 
 import asyncio
+import base64
 import json
 
 import httpx
@@ -9,6 +10,7 @@ import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+from relay_api import filelinks, workbench
 from relay_api import services as svc
 from relay_artifacts import synthetic
 
@@ -44,6 +46,7 @@ def world(app, tmp_path):
         out["alice_session"] = users["Alice"].token
         out["alice_login"], _ = svc.login(db, "alice@example.com", "a long password", 1)
         out["eve_tok"], _ = svc.create_access_token(db, users["Eve"], eve_p.id, "eve", True, 30)
+    out["files"] = files
     return out
 
 
@@ -74,7 +77,7 @@ def err(res):
 def test_tools_listed(server, world):
     assert set(call(server, world["read_tok"], None)) == {
         "list_projects", "get_project_context", "get_changes_since", "get_file_changes",
-        "get_artifact_excerpt", "publish_finding", "claim_editing",
+        "get_artifact_excerpt", "publish_finding", "claim_editing", "open_file", "save_file",
     }
 
 
@@ -165,3 +168,106 @@ def test_web_pages_still_work_alongside_mcp_mount(server):
     r = httpx.get(f"{server}/login")
     assert r.status_code == 200 and "Log in" in r.text
     assert httpx.get(f"{server}/health").json() == {"status": "ok"}
+
+
+# ------------------------------------------------------------------ files through the connector
+
+
+def here(server, url):
+    """Links name the configured base URL; the test server runs on a random port."""
+    return server + url[url.index("/", len("https://")):]
+
+
+def test_open_file_gives_a_working_link_and_inline_content(server, world):
+    f = ok(call(server, world["read_tok"], "open_file", {"project_id": world["pid"], "file": "model.xlsx", "include_content": True}))
+    assert f["file"] == "Model.xlsx" and f["version"] == 2 and f["is_current"] and f["uploaded_by"] == "Bob"
+    want = world["files"].model_v2.read_bytes()
+    assert base64.b64decode(f["content_base64"]) == want
+    r = httpx.get(here(server, f["download_url"]))
+    assert r.status_code == 200 and r.content == want and r.headers["x-relay-version"] == "2"
+    old = ok(call(server, world["read_tok"], "open_file", {"project_id": world["pid"], "file": "Model.xlsx", "version": 1}))
+    assert "content_base64" not in old and httpx.get(here(server, old["download_url"])).content == world["files"].model_v1.read_bytes()
+
+
+def test_bad_or_tampered_links_are_dead(server, world):
+    f = ok(call(server, world["read_tok"], "open_file", {"project_id": world["pid"], "file": "Model.xlsx"}))
+    url = here(server, f["download_url"])
+    body, sig = url.rsplit("/", 1)[1].split(".")
+    forged = filelinks._b64(filelinks._unb64(body).replace(b'"v":2', b'"v":1'))
+    for bad in (url + "x", url.rsplit("/", 1)[0] + "/" + forged + "." + sig, f"{server}/dl/nonsense"):
+        assert httpx.get(bad).status_code == 404
+    # An upload link is not a download link.
+    up = ok(call(server, world["write_tok"], "save_file", {"project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "r"}))
+    assert httpx.get(here(server, up["upload_url"]).replace("/ul/", "/dl/")).status_code == 404
+
+
+def test_expired_link_is_dead(server, world, monkeypatch):
+    f = ok(call(server, world["read_tok"], "open_file", {"project_id": world["pid"], "file": "Model.xlsx"}))
+    real = filelinks.time.time
+    monkeypatch.setattr(filelinks.time, "time", lambda: real() + 16 * 60)
+    assert httpx.get(here(server, f["download_url"])).status_code == 404
+
+
+def test_revoking_the_token_kills_its_links(server, world, app):
+    f = ok(call(server, world["write_tok"], "open_file", {"project_id": world["pid"], "file": "Model.xlsx"}))
+    up = ok(call(server, world["write_tok"], "save_file", {"project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "r"}))
+    with app.state.transaction() as db:
+        bob = svc.authenticate(db, world["write_tok"], "api")
+        svc.revoke_access_token(db, bob, world["write_tok_id"])
+    assert httpx.get(here(server, f["download_url"])).status_code == 404
+    assert httpx.post(here(server, up["upload_url"]), content=b"x").status_code == 404
+
+
+def test_save_inline_makes_a_version_with_the_reason_that_alice_sees(server, world, app):
+    """The shared-session promise: Bob's AI saves, Alice's AI immediately sees the change and why."""
+    data = base64.b64encode(world["files"].model_v1.read_bytes()).decode()
+    reason = "Put revenue back to $420m: the $365m cut double-counted the churn adjustment."
+    r = ok(call(server, world["write_tok"], "save_file", {
+        "project_id": world["pid"], "file": "model.xlsx", "based_on_version": 2, "reason": reason, "content_base64": data}))
+    assert r["saved"] and r["file"] == "Model.xlsx" and r["version"] == 3 and "change_check" in r
+    ctx = ok(call(server, world["read_tok"], "get_project_context", {"project_id": world["pid"]}))
+    assert "Model.xlsx v3" in ctx["brief_markdown"]
+    ch = ok(call(server, world["read_tok"], "get_file_changes", {"project_id": world["pid"], "file": "Model.xlsx"}))
+    assert ch["note"] == reason and ch["version"] == 3
+    assert {c["locator"]: (c["old_value"], c["new_value"]) for c in ch["analysis"]["changes"]}["Assumptions!C5"] == (365, 420)
+    with app.state.transaction() as db:
+        alice = svc.authenticate(db, world["alice_login"], "web")
+        tl = workbench.timeline(db, alice, world["pid"])
+    card = [e for e in tl["entries"] if e["type"] == "version"][-1]
+    assert card["version"] == 3 and card["who"]["label"] == "Bob's AI" and card["note"] == reason
+    # Saving the same bytes again stores nothing new.
+    again = ok(call(server, world["write_tok"], "save_file", {
+        "project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 3, "reason": reason, "content_base64": data}))
+    assert again["saved"] is False and again["version"] == 3
+
+
+def test_save_through_upload_link_and_stale_base_is_refused(server, world):
+    up = ok(call(server, world["write_tok"], "save_file", {
+        "project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "Back to $420m revenue."}))
+    url = here(server, up["upload_url"])
+    r = httpx.post(url, content=world["files"].model_v1.read_bytes())
+    assert r.status_code == 200 and r.json()["version"] == 3 and r.json()["saved"]
+    # The same link can't overwrite a later change: it was for "based on v2".
+    r2 = httpx.post(url, files={"file": ("Model.xlsx", world["files"].model_v2.read_bytes())})
+    assert r2.status_code == 409 and r2.json()["details"]["current_version"] == 3
+    # Inline save from a stale base fails the same way, and nothing is stored.
+    msg = err(call(server, world["write_tok"], "save_file", {
+        "project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "x",
+        "content_base64": base64.b64encode(world["files"].model_v2.read_bytes()).decode()}))
+    assert "current version is 3" in msg
+
+
+def test_save_needs_write_access_and_a_reason(server, world):
+    args = {"project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "x"}
+    assert "read-only" in err(call(server, world["read_tok"], "save_file", args))
+    assert "reason is required" in err(call(server, world["write_tok"], "save_file", args | {"reason": "  "}))
+    assert "base64" in err(call(server, world["write_tok"], "save_file", args | {"content_base64": "%%%"}))
+    assert err(call(server, world["eve_tok"], "save_file", args)).endswith("Project not found.")
+    assert err(call(server, world["eve_tok"], "open_file", {"project_id": world["pid"], "file": "Model.xlsx"})).endswith("Project not found.")
+
+
+def test_save_a_new_file(server, world):
+    r = ok(call(server, world["write_tok"], "save_file", {
+        "project_id": world["pid"], "file": "Notes.md", "based_on_version": 0, "reason": "Start a notes file.",
+        "content_base64": base64.b64encode(b"# Notes\nRevenue is $365m.\n").decode()}))
+    assert r["saved"] and r["version"] == 1

@@ -169,6 +169,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     app.include_router(web_router)
 
+    from .filelinks import router as filelinks_router
+
+    app.include_router(filelinks_router)
+
     from .analysis import run_after_upload
 
     app.state.after_upload = run_after_upload(app.state.storage)

@@ -22,7 +22,7 @@ from dataclasses import dataclass
 EXEMPT = {"/health", "/ready"}
 AUTH_PATHS = {"/v1/auth/login", "/v1/auth/signup", "/login", "/signup"}
 OAUTH_PATHS = {"/register", "/authorize", "/token", "/revoke", "/oauth/consent"}
-UPLOAD_RE = re.compile(r"^(/v1/projects|/p)/[^/]+/files/?$")
+UPLOAD_RE = re.compile(r"^((/v1/projects|/p)/[^/]+/files/?|/ul/[^/]+)$")
 
 
 @dataclass(frozen=True)
