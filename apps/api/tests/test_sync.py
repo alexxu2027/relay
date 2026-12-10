@@ -152,7 +152,7 @@ def test_model_upload_reports_change_summary(pair, tmp_path):
     sync(b, "Bob")
     (b_dir / "Model.xlsx").write_bytes(files.model_v2.read_bytes())
     rep = sync(b, "Bob")
-    assert "2 cell change(s)" in rep.uploaded[0] and "5 place(s)" in rep.uploaded[0]
+    assert "2 cell change(s)" in rep.uploaded[0] and "3 place(s) in documents to update, 2 to check" in rep.uploaded[0]
 
 
 def test_cli_init_and_sync(server, team, tmp_path, monkeypatch, capsys):

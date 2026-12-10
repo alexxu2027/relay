@@ -2,7 +2,7 @@
 {% block title %}{{ state.name }} - Relay{% endblock %}
 {% block content %}
 <h1>{{ state.name }}</h1>
-<p class="muted">Revision {{ state.revision }} · you are {{ state.your_role }} ·
+<p class="muted">You are {{ state.your_role }} ·
   members: {% for m in state.members %}{{ m.name }} ({{ m.role }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
 
 {% if new_token %}
@@ -25,7 +25,7 @@
       {% if f.analysis_status == "failed" %}<br><span class="muted">Could not read this file's contents.</span>{% endif %}
       {% if f.analysis_summary %}<br><span class="muted">{{ f.analysis_summary }}</span>{% endif %}</td>
     <td>v{{ f.version }}</td>
-    <td>{{ f.uploaded_by }}<br><span class="muted">{{ f.uploaded_at }} via {{ f.uploaded_via }}</span>{% if f.note %}<br><span class="muted">"{{ f.note }}"</span>{% endif %}</td>
+    <td>{{ f.uploaded_by }}<br><span class="muted">{{ f.uploaded_at | when }} {{ f.uploaded_via | source }}</span>{% if f.note %}<br><span class="muted">"{{ f.note }}"</span>{% endif %}</td>
     <td>{% if f.editing %}<span class="tag draft">{{ f.editing.by }}</span>{% else %}<span class="muted">nobody</span>{% endif %}</td>
     <td>{% if can_write %}
       <form method="post" action="/p/{{ state.project_id }}/files" enctype="multipart/form-data">
@@ -58,7 +58,7 @@
 <h3>Waiting for review ({{ drafts|length }})</h3>
 {% for it in drafts %}
 <div class="card">
-  <span class="tag draft">draft</span> <strong>#{{ it.number }}</strong> {{ it.kind }} by {{ it.author }} via {{ it.via }}
+  <span class="tag draft">draft</span> <strong>#{{ it.number }}</strong> {{ it.kind | replace("_", " ") }} by {{ it.author }} {{ it.via | source }}
   <p>{{ it.text }}</p>{% if it.reason %}<p class="muted">Reason: {{ it.reason }}</p>{% endif %}
   {% if can_write %}
   <form method="post" action="/p/{{ state.project_id }}/log/{{ it.id }}/review" class="row">
@@ -84,7 +84,7 @@
       <form method="post" action="/p/{{ state.project_id }}/log/{{ it.id }}/review"><input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="expected_revision" value="{{ it.item_revision }}"><button class="secondary" name="action" value="resolve" type="submit">Resolve</button></form>
       {% endif %}</td>
-    <td>{{ it.author }}<br><span class="muted">r{{ it.project_revision }}</span></td>
+    <td>{{ it.author }}{% if it.via == "connector" %}<br><span class="muted">via AI connector</span>{% elif it.via == "system" %}<br><span class="muted">automatic check</span>{% endif %}<br><span class="muted">{{ it.created_at | when }}</span></td>
   </tr>
   {% else %}<tr><td colspan="4" class="muted">Nothing accepted or open yet.</td></tr>
   {% endfor %}
@@ -105,13 +105,13 @@
 
 <h2>Context brief</h2>
 <p class="muted">Paste this into any AI that isn't connected. Drafts are left out.
-{% for r in receipts %}<br>Last retrieved by {{ r.who }} via {{ r.via }}: {{ r.at }} (revision {{ r.revision }}){% endfor %}</p>
+{% for r in receipts %}<br>Last retrieved by {{ r.who }} {{ r.via | source }}: {{ r.at | when }}{% endfor %}</p>
 <textarea id="brief" readonly style="min-height:220px">{{ brief }}</textarea>
 <p><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('brief').value).then(()=>{this.textContent='Copied'})">Copy brief</button></p>
 
 <h2>Recent changes</h2>
 <div class="scroll"><table>
-  {% for e in events %}<tr><td>r{{ e.seq }}</td><td>{{ e.summary }}</td><td class="muted">{{ e.at }} · {{ e.via }}</td></tr>{% endfor %}
+  {% for e in events %}<tr><td>{{ e.summary }}</td><td class="muted">{{ e.at | when }} {{ e.via | source }}</td></tr>{% endfor %}
 </table></div>
 
 <h2>Connections</h2>
@@ -120,7 +120,7 @@
 <div class="scroll"><table>
   <tr><th>Name</th><th>Access</th><th>Last used</th><th>Expires</th><th></th></tr>
   {% for t in tokens %}
-  <tr><td>{{ t.name }}</td><td>{{ "read and write" if t.can_write else "read only" }}</td><td>{{ t.last_used_at or "never" }}</td><td>{{ t.expires_at }}</td>
+  <tr><td>{{ t.name }}</td><td>{{ "read and write" if t.can_write else "read only" }}</td><td>{{ t.last_used_at | when("never") }}</td><td>{{ t.expires_at | when("never") }}</td>
     <td>{% if t.revoked %}<span class="muted">revoked</span>{% else %}
       <form method="post" action="/p/{{ state.project_id }}/tokens/{{ t.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">Revoke</button></form>{% endif %}</td></tr>
   {% endfor %}

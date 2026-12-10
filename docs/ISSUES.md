@@ -4,21 +4,24 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 
 ## Unverified (needs a live test or source check)
 
-- **U1. Personal-plan connector support. Documentation re-checked 2026-11-30; live test still pending.**
+- **U1. Personal-plan connector support. Documentation re-checked 2026-11-30. Claude on the web passed live on 2026-12-10 (owner's own account); Nacho's account, the desktop and mobile apps, and ChatGPT still untested.**
   - Claude support article 11175166 says custom connectors using remote MCP are available on Free, Pro, Max, Ultra, Team and Enterprise plans. Free users are limited to one custom connector.
   - Claude: no plan-based read/write limit is stated. Auth options are OAuth ("Use Claude's published identity", "Register automatically", or "Use your own OAuth client" with redirect `https://claude.ai/api/mcp/auth_callback`) or "No sign in" with fixed request headers. The server must be public on HTTPS port 443. Claude connects from Anthropic's cloud for every client.
   - OpenAI article 12584461 says full MCP is for Business and Enterprise/Edu, on web only. Pro can connect with read/fetch only. Free and Plus are not mentioned, so assume they are unsupported until tested.
   - Consequence: the second-AI check (U5) on a free ChatGPT account will likely fail. Record the actual result.
 - **U2. Tool use without prompting.** Unknown how often a chat AI calls Relay without being told to. Measured in checklist Part B, prompt 8.
 - **U3. Origin and Host headers from AI hosts.** The test server rejects unknown Host headers and unknown Origin headers (DNS-rebinding protection). If a host sends an Origin other than `https://claude.ai` or `https://chatgpt.com`, connection may fail. If so, record the header and adjust `allowed_origins`.
-- **U4. OAuth compatibility (spec G0-03). Built in C6; host compatibility untested.** `/mcp` now supports the full flow, implemented with the MCP SDK's provider interface: discovery, dynamic client registration, PKCE, a consent page that picks one project, 1-hour access tokens, rotating 30-day refresh tokens, and revocation. 11 tests drive it the way a host would. Still unknown: whether Claude's "Register automatically" or "Use Claude's published identity" options complete it. Live test needed.
-- **U6. Real connector with a header token (C4).** The app's `/mcp` connector accepts project-scoped access tokens as `Authorization: Bearer`. It is tested with the MCP SDK client. Claude's "No sign in" plus request-header option is documented but not yet tried live. Next live session: run the real app through the tunnel and add the connector with the header.
+- **U4. OAuth compatibility (spec G0-03). Built in C6; host compatibility untested.** `/mcp` now supports the full flow, implemented with the MCP SDK's provider interface: discovery, dynamic client registration, PKCE, a consent page that picks one project, 1-hour access tokens, rotating 30-day refresh tokens, and revocation. 11 tests drive it the way a host would. **Live result 2026-12-10: works with Claude on the web.** Adding the custom connector with only the URL, then Connect, ran discovery, registered automatically (`POST /register` 201), opened our consent page, and exchanged the code for a token (`POST /token` 200) with no errors. Claude shows its standard "Anthropic hasn't vetted this connector" warning first; that is expected for any custom connector. Not yet tried: refresh after the 1-hour token expires in a real session, and revoke from Claude's side.
+- **U6. Real connector with a header token (C4).** Tool use itself passed live on 2026-12-10 (through OAuth): Claude read the project, explained model v2's change and the stale deck and write-up places, correctly treated slides 5 and 6 as needing a person, and published an accurate draft finding that the owner accepted. Only the header-token path is still untested. The app's `/mcp` connector accepts project-scoped access tokens as `Authorization: Bearer`. It is tested with the MCP SDK client. Claude's "No sign in" plus request-header option is documented but not yet tried live. Next live session: run the real app through the tunnel and add the connector with the header.
 - **U5. Second AI.** Whether any free-plan non-Claude assistant accepts a custom MCP connector. Checklist Part D.
+
+- **U9. First connector request after connecting is refused with 400.** Seen in every new Claude session on 2026-12-10: one `POST /mcp` 400, then the retry succeeds within a second. Harmless so far. The SDK's 400 body isn't logged, so the cause is unconfirmed; likely a session id from an earlier connection. Next live run: log the 400 response body (not headers) to confirm.
 
 ## Decisions for the owner
 
 - **D2. Hosting for milestone 1.** Needed before step 4 so the cloud chat app can reach Relay when no laptop is on. Must be a free tier unless approved.
 - **D3. Login approach for step 2.** Proposed: a simple built-in login for the pilot, with the real identity and OAuth choice made after step 1 results.
+- **D4. Can people accept their own AI's drafts?** Today a draft published by your AI counts as yours, and you can accept it yourself. Found in the 2026-12-10 solo test. Options: keep it (fine for two people), or require someone else on the project to accept connector drafts. The page now shows "via AI connector" under the author either way.
 
 ## Known limits (accepted)
 

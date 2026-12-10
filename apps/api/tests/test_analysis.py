@@ -25,7 +25,7 @@ def test_model_v2_upload_flags_stale_deck_and_writeup(team, files):
     assert r2.status_code == 201
     body = r2.json()
     assert body["analysis_status"] == "done"
-    assert "2 cell change(s)" in body["analysis_summary"] and "7 place(s)" in body["analysis_summary"]
+    assert "2 cell change(s)" in body["analysis_summary"] and "5 place(s) in documents to update, 2 to check" in body["analysis_summary"]
 
     items = _open_items(alice, pid)
     assert len(items) == 1
@@ -34,12 +34,16 @@ def test_model_v2_upload_flags_stale_deck_and_writeup(team, files):
     for expected in [
         "Deck.pptx slide 1 still says $420m (now $365m)",
         "Deck.pptx slide 2 still says $62 (now $51)",
+        "Deck.pptx slide 2 speaker notes still says $62 (now $51)",
+        "Needs a person to check: Deck.pptx slide 5 $420m; Deck.pptx slide 6 table row 2, column 2 $420m",
         "Writeup.docx para 2 still says $420,000,000 (now $365m)",
         "Writeup.docx para 3 still says $62 (now $51)",
         "Needs a person to check",
     ]:
         assert expected in t, t
     assert "para 4" not in t and "slide 3" not in t and "slide 4" not in t  # no false alarms
+    assert "TextBox" not in t and "Title" not in t  # shape names mean nothing to people
+    assert t.count("slide 2 still says $62") == 1  # body and notes are told apart, not listed twice
 
     # The other person's AI sees it in the brief without anyone forwarding anything.
     brief = alice.get(f"/v1/projects/{pid}/context").json()["brief_markdown"]
@@ -59,7 +63,7 @@ def test_deck_uploaded_after_model_change_is_checked(team, files):
     assert _open_items(alice, pid) == []  # no documents yet
     r = alice.upload(pid, "Deck.pptx", files.deck.read_bytes(), 0)
     # slide 1 and slide 2 (body and notes) definite; slides 5 and 6 need review
-    assert "5 old number(s) found" in r.json()["analysis_summary"]
+    assert "3 place(s) in documents to update, 2 to check" in r.json()["analysis_summary"]
     (item,) = _open_items(alice, pid)
     assert "Old numbers from Model.xlsx v2" in item["text"] and "Deck.pptx slide 1" in item["text"]
 

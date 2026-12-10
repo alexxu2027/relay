@@ -13,6 +13,7 @@ Open items are created with via="system" and status "open"; people resolve them.
 from __future__ import annotations
 
 import logging
+import re
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
@@ -49,21 +50,55 @@ def _version(db: Session, art: Artifact, number: int) -> ArtifactVersion | None:
     return db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == number))
 
 
+_TABLE_CELL = re.compile(r" r(\d+)c(\d+)$")
+
+
 def _short(locator: str) -> str:
-    return locator.split(", ")[0] if locator.startswith("slide ") else locator
+    """Turn an extractor locator into words a person can find in the file.
+    Shape names ("TextBox 3") mean nothing to people, so slides keep only the part that helps:
+    speaker notes, or a table cell's row and column."""
+    if not locator.startswith("slide "):
+        return locator
+    slide, _, part = locator.partition(", ")
+    if part == "speaker notes":
+        return f"{slide} speaker notes"
+    cell = _TABLE_CELL.search(part)
+    if cell:
+        return f"{slide} table row {cell.group(1)}, column {cell.group(2)}"
+    return slide
+
+
+def _unique(parts: list[str]) -> list[str]:
+    """Merge identical lines (two text boxes on one slide quoting the same number) into one with a count."""
+    counts: dict[str, int] = {}
+    for p in parts:
+        counts[p] = counts.get(p, 0) + 1
+    return [p if n == 1 else f"{p} ({n} places)" for p, n in counts.items()]
 
 
 def _describe(stale: list, source_name: str) -> str:
     definite = [s for s in stale if s.confidence == "definite"]
     review = [s for s in stale if s.confidence == "review"]
-    parts = [f"{s.document} {_short(s.locator)} still says {s.matched_text} (now {s.suggested})" for s in definite[:MAX_LISTED]]
-    text = f"Old numbers from {source_name} still appear: " + "; ".join(parts) if parts else f"Possible old numbers from {source_name}"
-    if len(definite) > MAX_LISTED:
-        text += f"; and {len(definite) - MAX_LISTED} more"
+    parts = _unique([f"{s.document} {_short(s.locator)} still says {s.matched_text} (now {s.suggested})" for s in definite])
+    text = f"Old numbers from {source_name} still appear: " + "; ".join(parts[:MAX_LISTED]) if parts else f"Possible old numbers from {source_name}"
+    if len(parts) > MAX_LISTED:
+        text += f"; and {len(parts) - MAX_LISTED} more"
     if review:
-        r = "; ".join(f"{s.document} {_short(s.locator)} {s.matched_text}" for s in review[:MAX_LISTED])
-        text += f". Needs a person to check: {r}"
+        r = _unique([f"{s.document} {_short(s.locator)} {s.matched_text}" for s in review])
+        text += ". Needs a person to check: " + "; ".join(r[:MAX_LISTED])
     return text + "."
+
+
+def _stale_summary(stale: list) -> str:
+    """Count definite and to-check places separately, matching how the open item lists them."""
+    definite = sum(1 for s in stale if s.confidence == "definite")
+    review = len(stale) - definite
+    if not stale:
+        return "no document still quotes the old numbers"
+    out = f"{definite} place(s) in documents to update" if definite else ""
+    if review:
+        out += (", " if out else "") + f"{review} to check"
+    return out
 
 
 def _open_item(db: Session, project: Project, actor: svc.Actor, text: str, reason: str, source: dict) -> None:
@@ -115,7 +150,7 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
             blocks, doc_names = _current_documents(db, project, storage, tmp)
             stale = find_stale_references(changes, new, blocks)
             unrecalc = [c for c in changes if c.kind == "possibly_stale" or "cache_missing" in c.flags]
-            summary = f"v{ver.version} vs v{prev.version}: {len(changes)} cell change(s); {len(stale)} place(s) in documents still quote old numbers"
+            summary = f"v{ver.version} vs v{prev.version}: {len(changes)} cell change(s); {_stale_summary(stale)}"
             if unrecalc:
                 summary += f"; {len(unrecalc)} formula result(s) may not be recalculated"
             ver.analysis = {
@@ -149,12 +184,12 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
                     log.warning("could not read %s: %s", sheet.name, type(exc).__name__)
                     continue
                 found = find_stale_references(diff_workbooks(old, new), new, blocks)
-                checked.append(f"{sheet.name} v{prev.version}->v{cur.version}")
+                checked.append(f"{sheet.name} v{prev.version} to v{cur.version}")
                 if found:
                     stale_all.append((sheet, cur, found))
-            n = sum(len(f) for _, _, f in stale_all)
+            found_all = [s for _, _, f in stale_all for s in f]
             ver.analysis = {
-                "summary": (f"Checked against {', '.join(checked)}: {n} old number(s) found" if checked else None),
+                "summary": (f"Checked against {', '.join(checked)}: {_stale_summary(found_all)}" if checked else None),
                 "checked_against": checked,
                 "stale_references": [asdict(s) for _, _, f in stale_all for s in f],
             }

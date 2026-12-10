@@ -130,3 +130,19 @@ def test_open_redirect_is_blocked(app):
         follow_redirects=False,
     )
     assert r.headers["location"] == "/"
+
+
+def test_project_page_uses_plain_words(app):
+    """From the solo test with real Claude (2026-12-10): no raw ISO times, no "via api"/"via web",
+    and no "r7"-style revision numbers on the project page."""
+    c = TestClient(app)
+    _signup(c, "dana")
+    pid = _project_id(c)
+    page = c.get(f"/p/{pid}")
+    c.post(f"/p/{pid}/files", data={"csrf": _csrf(page.text), "expected_version": "0"}, files={"file": ("Notes.txt", b"hello")})
+    c.post(f"/p/{pid}/log", data={"csrf": _csrf(page.text), "kind": "finding", "text": "A finding", "reason": "why", "accept_now": "true"})
+    html = c.get(f"/p/{pid}").text
+    assert re.search(r'<time datetime="\d{4}-\d\d-\d\dT[\d:]+Z">[A-Z][a-z]{2} \d{1,2}, \d{4}, \d\d:\d\d UTC</time>', html)
+    assert not re.search(r">\s*\d{4}-\d\d-\d\dT", html)  # no bare ISO text
+    assert "on the web" in html and "via web" not in html and "via api" not in html
+    assert not re.search(r">r\d+<", html) and "Revision " not in html

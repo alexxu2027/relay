@@ -27,8 +27,10 @@ from .oauth import SCOPES, RelayOAuthProvider
 INSTRUCTIONS = (
     "Relay holds a shared project: current files and their versions, a log of decisions, "
     "findings and open items, and what changed. Before relying on earlier assumptions, call "
-    "get_project_context (or get_changes_since with the last revision you saw). Cite item "
-    "numbers and the project revision. Drafts are provisional. Ask the user before calling "
+    "get_project_context (or get_changes_since with the last revision you saw). Cite log items "
+    "by number (#3) and files by name and version (Model.xlsx v2). Revision numbers are only for "
+    "get_changes_since; don't mention them to the user or put them in findings. Drafts are "
+    "provisional. Ask the user before calling "
     "publish_finding or claim_editing. Never publish secrets or personal information."
 )
 MAX_EXCERPT = 200

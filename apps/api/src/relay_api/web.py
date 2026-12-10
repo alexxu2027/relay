@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hmac
 import secrets
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
 from sqlalchemy.orm import Session
 
 from . import services as svc
@@ -18,6 +20,35 @@ from .errors import AppError, Unauthorized
 
 router = APIRouter(include_in_schema=False)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+
+SOURCE_LABELS = {
+    "web": "on the web",
+    "sync": "from the folder helper",
+    "connector": "from an AI connector",
+    "system": "by the automatic check",
+    "api": "through the API",
+}
+
+
+def _when(iso: str | None, empty: str = "") -> Markup:
+    """A readable time. The server only knows UTC, so it writes that, and a small script in
+    base.html rewrites it into the viewer's own time zone. The ISO value stays in datetime=."""
+    if not iso:
+        return Markup(escape(empty))
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except ValueError:
+        return Markup(escape(iso))
+    text = f"{dt:%b} {dt.day}, {dt.year}, {dt:%H:%M} UTC"
+    return Markup('<time datetime="{}">{}</time>').format(iso, text)
+
+
+def _source(via: str | None) -> str:
+    return SOURCE_LABELS.get(via or "", f"via {via}" if via else "")
+
+
+templates.env.filters["when"] = _when
+templates.env.filters["source"] = _source
 
 
 def _csrf(request: Request) -> str:

@@ -2,7 +2,7 @@
 
 Read this first. Update it last. Applies to any person or AI working on this repo.
 
-## Current state (2026-12-06)
+## Current state (2026-12-10)
 
 - **Milestone 1, step 1 (connection test): built, not yet run live.**
   - `experiments/connection-test/` holds an MCP server with synthetic data and five tools. It has 25 automated tests, all passing (`uv run pytest`): 15 domain tests and 7 HTTP tests (one parametrized test runs 4 cases).
@@ -86,9 +86,22 @@ Plan: `docs/build-plan-scale.md` (S1 to S7, approved by the owner with S6 worksp
   - Shutdown checked: the tunnel process was gone, port 8000 was free and the public URL returned 530.
   - Still not proven: that Claude itself completes "Sign in" or the header-token setup (U4, U6). The smoke test plays the host's part with the MCP SDK.
 
+## 2026-12-10: solo test with real Claude, then wording fixes
+
+- **Real Claude connected and worked.** The owner added `<tunnel>/mcp` as a custom connector on claude.ai and clicked Connect. Discovery, automatic registration, our consent page and the token exchange all went through. Claude then read the project and published a draft finding that the owner accepted on the project page. This settles most of U4 and U6 and part of U1 (details in `docs/ISSUES.md`).
+  - Setup: throwaway database `relay_dryrun`, synthetic Sphere set uploaded by a stand-in teammate account "Nacho (test)" that joined through the owner's invite link (script kept out of the repo; it signs up, accepts the invite and uploads deck, write-up, model v1 and v2).
+  - Claude's answer was good: it named the v2 change, listed the stale places, and correctly said slides 5 and 6 ($420m with no year) need a person because $420m is still right for FY2028.
+  - The first run was stopped by Claude Code when the PC ran low on memory (an Astrolabe job was using about 18 GB). Restarted after that job finished. Tunnel shutdown was checked afterwards: no cloudflared or app process, public URL returned 530.
+  - New items: U9 (one harmless 400 at the start of each connector session), D4 (people can accept their own AI's drafts). The pilot checklist now warns about Claude's "unvetted connector" prompt.
+- **Wording fixes from what the owner saw** (259 tests pass, plus 25 in the connection test):
+  - Change-check items name slide parts people can find: "slide 2 speaker notes", "slide 6 table row 2, column 2", and merge identical lines with a count. Before, slide 2's body and notes printed as two identical lines.
+  - File summaries split the counts the way the open item does: "5 place(s) in documents to update, 2 to check" instead of "7 place(s)".
+  - The connector instructions tell the AI to cite items by number and files by name and version, and not to mention revision numbers. The brief no longer puts a revision on each item and marks connector items "via AI connector".
+  - Project page: times show as readable local time (`<time>` plus a small script; readable UTC without it), sources read "on the web", "from the folder helper", "from an AI connector", "by the automatic check", and the "r7"-style revision numbers are gone. Log items written through a connector say "via AI connector" under the author.
+
 ## Next (needs people)
 
-0. Optional, solo: run `scripts/start-app-tunnel.ps1 -Database relay_dryrun -Fresh`, then add `<url>/mcp` as a connector in Claude. That answers most of U1, U4 and U6 before the session with the second user.
+0. Done 2026-12-10: solo test with real Claude (see above).
 1. Owner decides hosting (D2). If option A: set up the tunnel, `RELAY_BASE_URL`, and `RELAY_COOKIE_SECURE=true`.
 2. Live session with both pilot users on the real app: sign up, invite, connect Claude (try OAuth "Sign in", then the header token as fallback), run relay-sync on both machines, and redo the Sphere workflow on synthetic files. Record the results for ISSUES U1, U2, U4, U5, U6.
 - Dev machine: PostgreSQL 17 runs as a Windows service on 127.0.0.1:5432. The superuser password is in the repo's ignored `.env`.

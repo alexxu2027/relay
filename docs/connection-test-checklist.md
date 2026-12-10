@@ -9,7 +9,7 @@ For each tester, on their own account. Takes about 30 to 45 minutes per person. 
 
 ## Part A: connect (each tester)
 
-1. In your AI app's settings, find connectors (for Claude: Settings, then Connectors, then add a custom connector). Paste the URL and name it "Relay test". Note: plan, app (browser, desktop or mobile), and operating system.
+1. In your AI app's settings, find connectors (for Claude: Settings, then Connectors, then add a custom connector). Paste the URL and name it "Relay test". Note: plan, app (browser, desktop or mobile), and operating system. Claude will warn that Anthropic hasn't vetted the connector; that appears for every custom connector, so choose to allow it.
 2. Note whether it connected and which tools it lists. Expected tools: list_projects, get_project_context, get_changes_since, get_artifact_excerpt, publish_finding.
 3. Note any login or permission prompts.
 

@@ -826,7 +826,7 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         who = db.get(User, it.author_id).display_name
         tag = " [PROVISIONAL - not accepted]" if it.status == "draft" else ""
         why = f" Reason: {it.reason}" if it.reason else ""
-        return f"- #{it.number}{tag} {it.text}{why} ({who}, revision {it.project_revision})"
+        return f"- #{it.number}{tag} {it.text}{why} ({who}{' via AI connector' if it.via == 'connector' else ''})"
 
     md = [f"# {project.name}", f"Project revision {project.revision}, as of {as_of}.", "", "## Files (current versions)"]
     md += [
