@@ -958,7 +958,11 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         select(LogItem).where(LogItem.project_id == project.id, LogItem.status.in_(statuses)).order_by(LogItem.number)
     ).all()
     files = _files(db, project)
-    ev = events_since(db, actor, project.id, max(0, project.revision - recent), recent)["events"]
+    last_seen = db.scalar(
+        select(func.max(ContextReceipt.revision)).where(ContextReceipt.project_id == project.id, ContextReceipt.user_id == actor.user.id)
+    )
+    since = last_seen if last_seen is not None and last_seen < project.revision else None
+    ev = events_since(db, actor, project.id, since if since is not None else max(0, project.revision - recent), recent)["events"]
     db.add(ContextReceipt(project_id=project.id, user_id=actor.user.id, via=actor.via, revision=project.revision))
     as_of = _iso(utcnow())
 
@@ -981,14 +985,19 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         if f["uploaded_via"] == "connector" and f["version"] > 1:
             out += f". Agreed by {', '.join(f['agreed_by'])}" if f["agreed_by"] else ". No teammate has agreed yet"
             reps = [db.get(LogItem, _uuid(r)) for r in f.get("replaces") or []]
-            nums = [f"#{r.number}" for r in reps if r is not None]
+            nums = [f'#{r.number} ("{_clip(r.text)}")' for r in reps if r is not None]
             if nums:
                 out += f". Says it replaces {', '.join(nums)}"
         if f["editing"]:
             out += f" (being edited by {f['editing']['by']})"
         return out
 
-    md += [file_line(f) for f in files] or ["- (no files yet)"]
+    for f in files:
+        md.append(file_line(f))
+        md += [f"  - {c}" for c in _change_lines(db, project, f)]
+    if not files:
+        md.append("- (no files yet)")
+    md += _waiting_lines(db, project, actor, files, items)
     for title, pred in (
         ("Accepted decisions", lambda i: i.kind == "decision" and i.status == "accepted"),
         ("Accepted findings", lambda i: i.kind == "finding" and i.status == "accepted"),
@@ -1000,7 +1009,8 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         if sel:
             md += ["", f"## {title}"] + [line(i) for i in sel]
     if ev:
-        md += ["", "## Recent changes"] + [f"- r{e['seq']} {e['summary']} ({e['at']})" for e in ev]
+        title = f"## New since you or your AI last looked (revision {since})" if since is not None else "## Recent changes"
+        md += ["", title] + [f"- r{e['seq']} {e['summary']} ({e['at']})" for e in ev]
     md += [
         "",
         "Cite item numbers and the project revision. Treat drafts as provisional. Ask before publishing to the project.",
@@ -1016,6 +1026,65 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         "recent_changes": ev,
         "brief_markdown": "\n".join(md),
     }
+
+
+MAX_BRIEF_CHANGES = 8
+
+
+def _clip(text: str, n: int = 120) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def _change_lines(db: Session, project: Project, f: dict) -> list[str]:
+    """What changed in a spreadsheet's current version, cell by cell, so an AI catching up
+    knows the actual numbers without another call."""
+    if f["version"] < 2 or not f["name"].lower().endswith((".xlsx", ".xlsm")):
+        return []
+    ver = db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == _uuid(f["artifact_id"]), ArtifactVersion.version == f["version"]))
+    a = (ver.analysis or {}) if ver is not None else {}
+    changes = [c for c in a.get("changes") or [] if c.get("kind") in ("value_changed", "formula_changed", "added", "removed", "possibly_stale")]
+    if not changes:
+        return []
+    from .workbench import fmt  # local import: workbench imports this module
+
+    out = [f"Changed from v{a.get('compared_to_version', f['version'] - 1)}:"]
+    for c in changes[:MAX_BRIEF_CHANGES]:
+        label = f" {c['label']}" if c.get("label") else ""
+        note = " (formula result not recalculated; don't trust it)" if c.get("kind") == "possibly_stale" or "cache_missing" in (c.get("flags") or []) else ""
+        out.append(f"{c['locator']}{label}: {fmt(c.get('old_value'))} to {fmt(c.get('new_value'))}{note}")
+    if len(changes) > MAX_BRIEF_CHANGES:
+        out.append(f"and {len(changes) - MAX_BRIEF_CHANGES} more (get_file_changes lists all)")
+    return [out[0] + " " + "; ".join(out[1:])] if len(out) <= 3 else [out[0]] + out[1:]
+
+
+def _waiting_lines(db: Session, project: Project, actor: Actor, files: list[dict], items: list[LogItem]) -> list[str]:
+    """What waits on the person this brief is for, and one suggested next step."""
+    me = str(actor.user.id)
+    saves = [f for f in files if f["uploaded_via"] == "connector" and f["version"] > 1 and not f["agreed_by"] and f["uploaded_by_id"] != me]
+    drafts = db.scalars(
+        select(LogItem).where(LogItem.project_id == project.id, LogItem.status == "draft", LogItem.author_id != actor.user.id).order_by(LogItem.number)
+    ).all()
+    out_of_date = [i for i in items if i.kind == "open_item" and i.status == "open" and (i.source or {}).get("check")]
+    lines = []
+    for f in saves:
+        lines.append(f"- Waiting on you: agree with or discuss {f['name']} v{f['version']}, saved by {ai_label(f['uploaded_by'], f['uploaded_via'])}.")
+    for d in drafts:
+        who = ai_label(db.get(User, d.author_id).display_name, d.via)
+        lines.append(f'- Waiting on you: draft {d.kind.replace("open_item", "question")} #{d.number} by {who}: "{_clip(d.text)}" (agree or decline).')
+    if out_of_date:
+        lines.append(f"- Waiting on you: out-of-date places in other files (see {', '.join(f'#{i.number}' for i in out_of_date)} under Open items).")
+    user = actor.user.display_name
+    if saves:
+        f = saves[0]
+        step = f"Suggested next step for {user}: read what changed in {f['name']} v{f['version']} and why, then agree with it or discuss it."
+    elif out_of_date:
+        step = f"Suggested next step for {user}: update the out-of-date places (open_file, edit, save_file with a reason)."
+    elif drafts:
+        step = f"Suggested next step for {user}: agree with or decline draft #{drafts[0].number}."
+    else:
+        step = f"Nothing is waiting on {user} right now."
+    return ["", f"## Waiting on {user}"] + lines + [step]
 
 
 def last_receipts(db: Session, actor: Actor, project_id: Any) -> list[dict]:

@@ -125,8 +125,10 @@ def test_publish_is_draft_idempotent_and_visible_to_the_other_person(server, wor
     assert a["status"] == "draft" and a["via"] == "connector" and a["id"] == b["id"]
     with_drafts = ok(call(server, world["read_tok"], "get_project_context", {"project_id": world["pid"], "include_drafts": True}))
     assert "[PROVISIONAL - not accepted] Slide 7 still shows the old $62 target" in with_drafts["brief_markdown"]
-    without = ok(call(server, world["read_tok"], "get_project_context", {"project_id": world["pid"]}))
-    assert "Slide 7 still shows" not in without["brief_markdown"]
+    without = ok(call(server, world["read_tok"], "get_project_context", {"project_id": world["pid"]}))["brief_markdown"]
+    # Without drafts, a teammate's draft shows only as something waiting on you, marked as a draft.
+    lines = [line for line in without.splitlines() if "Slide 7 still shows" in line]
+    assert lines and all(line.startswith("- Waiting on you: draft finding #") for line in lines)
 
 
 def test_foreign_project_is_not_found(server, world):
