@@ -73,3 +73,9 @@ Problems found:
    any earlier value of a changed cell, and update or replace the earlier check item.
 2. **Decision #3 still shows "waiting on you"** although the save's reason says it replaces it.
    Belongs to step 2 (agree or discuss on AI saves, linking a save to the decision it changes).
+
+Follow-up the same evening: with the tunnel domain added under Settings, Capabilities, "Allowed
+websites" (default: "Standard download sites only"), Claude's code tool fetched the download
+link (server log: one `GET /dl/...` 200) and the checksum matched v3. So the link route works,
+but each user must allow Relay's domain once. A permanent Relay address (D2) makes that a
+one-time step; the tunnel's address changes every run. The upload link is not yet tried live.
