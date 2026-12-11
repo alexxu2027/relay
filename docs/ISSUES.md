@@ -19,9 +19,9 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 
 ## Decisions for the owner
 
-- **D2. Hosting for milestone 1.** Needed before step 4 so the cloud chat app can reach Relay when no laptop is on. Must be a free tier unless approved.
+- **D2. Hosting for milestone 1.** Needed before step 4 so the cloud chat app can reach Relay when no laptop is on. Must be a free tier unless approved. Decided 2026-12-11 for development: option A (desktop plus a stable free tunnel, Tailscale Funnel suggested). Not set up yet.
 - **D3. Login approach for step 2.** Proposed: a simple built-in login for the pilot, with the real identity and OAuth choice made after step 1 results.
-- **D4. Can people accept their own AI's drafts?** Today a draft published by your AI counts as yours, and you can accept it yourself. Found in the 2026-12-10 solo test. Options: keep it (fine for two people), or require someone else on the project to accept connector drafts. The page now shows "via AI connector" under the author either way.
+- **D4. Can people accept their own AI's drafts?** Decided 2026-12-11: yes. Since step 2 the code only lets a teammate agree with an AI save; the change to allow your own (labelled as such) is queued and not built yet.
 
 ## Known limits (accepted)
 

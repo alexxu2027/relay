@@ -1,0 +1,44 @@
+{
+  "brief_chars_over_cap": {
+    "value": 0
+  },
+  "catchup_missing": {
+    "value": 13
+  },
+  "detect_downgraded": {
+    "value": 0
+  },
+  "detect_false_alarms": {
+    "value": 1
+  },
+  "detect_missed": {
+    "value": 2
+  },
+  "page_jargon": {
+    "value": 4
+  },
+  "page_long_sentences": {
+    "value": 0
+  },
+  "plain_message_gaps": {
+    "value": 2
+  },
+  "races_lost": {
+    "value": 2
+  },
+  "races_unclear": {
+    "value": 6
+  },
+  "w1_page_clicks": {
+    "value": 12
+  },
+  "w1_told_twice": {
+    "value": 7
+  },
+  "w1_trips_out_of_chat": {
+    "value": 1
+  },
+  "w2_steps": {
+    "value": 6
+  }
+}

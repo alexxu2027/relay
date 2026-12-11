@@ -167,10 +167,18 @@ with real Claude is next (`docs/file-experiment.md`).
 - **The why reaches other AIs:** the brief's file lines now read `Model.xlsx v3, saved by Bob's AI at ... Why: "..." No teammate has agreed yet. Says it replaces #3`, and replaced drafts carry a note. ("uploaded by" became "saved by".)
 - 284 tests pass (5 new in `test_connector.py`), plus 25 in the connection-test experiment.
 
+## 2026-12-11: Scorecard (round 0 of "make it better" runs)
+
+- Alex set the goals: fewer tab switches and clicks, no dual inputs, no unchecked overwriting, plain words for people with detail for the AI (a balance), clear catch-up and next steps, finding out-of-date numbers. "Any AI" is shelved. Plan and how a run works: `docs/scorecard/README.md`.
+- Built: `apps/api/tests/scorecard/` (scripted loops W1 and W2, 8 race scenarios, page wording check, 3 catch-up scenarios with answer keys, a big-project brief check, 25 planted-number cases). They run with the normal tests; any score worse than `docs/scorecard/baseline.json` fails. `uv run python scripts/scorecard.py [--save]` prints the table and saves a new baseline plus a line in `docs/scorecard/log.md`.
+- **Round 0 baseline: 51 points from all targets.** Biggest gaps: catch-up misses 13 facts (the brief doesn't say what changed in the model, has no next step, hides drafts by default, doesn't mark what's new since you last looked); W1 needs 12 page clicks, 7 of which tell Relay what it already knows (checklist places the saved deck already fixed, and the same places asked twice on two checklists); 6 of 8 races leave the second person untold (a refused save doesn't say who saved or why).
+- Noticed, not yet scored: the people panel says "AI not connected yet" for Bob right after Bob's AI saved; a saved model whose formulas weren't recalculated shows the target as "(empty)".
+- Next: the improvement rounds, at most 5 per run, after Alex says go.
+
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).
-1. Owner decides hosting (D2). If option A: set up the tunnel, `RELAY_BASE_URL`, and `RELAY_COOKIE_SECURE=true`.
+1. Owner chose option A for development (2026-12-11), with Tailscale Funnel suggested; setup waits for Alex (two sign-ins). Then `RELAY_BASE_URL`, `RELAY_COOKIE_SECURE=true` and a fixed `RELAY_LINK_SECRET`.
 2. Live session with both pilot users on the real app: sign up, invite, connect Claude (try OAuth "Sign in", then the header token as fallback), run relay-sync on both machines, and redo the Sphere workflow on synthetic files. Record the results for ISSUES U1, U2, U4, U5, U6.
 - Dev machine: PostgreSQL 17 runs as a Windows service on 127.0.0.1:5432. The superuser password is in the repo's ignored `.env`.
 
