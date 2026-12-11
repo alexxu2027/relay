@@ -189,6 +189,7 @@ with real Claude is next (`docs/file-experiment.md`).
   - `publish_finding` and `claim_editing` return a plain `message`; the editing conflict shows "since 00:41 UTC" instead of a machine timestamp.
   - "place(s)", "change(s)", "result(s)" became proper plurals.
   - Races lost 2 to 0, races unclear 6 to 0, plain-message gaps 2 to 0, page jargon 4 to 0.
+- **D4 built**: a person can Confirm their own AI's save (`review.own`, event "artifact.version.confirmed", `confirmed_by_saver` in file data, "(Bob confirmed it)" in the brief). It still waits for a teammate and doesn't set aside drafts. Your own manual upload still needs a teammate.
 
 ## Next (needs people)
 

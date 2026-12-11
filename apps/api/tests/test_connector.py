@@ -331,8 +331,21 @@ def test_who_can_agree(server, world, app):
         with pytest.raises(svc.Forbidden):
             svc.agree_version(db, bob_token_actor, world["pid"], aid, 3)  # an AI can't agree for a person
         bob_raw, _ = svc.login(db, "bob@example.com", "a long password", 1)
+        bob = svc.authenticate(db, bob_raw, "web")
         with pytest.raises(svc.Forbidden):
-            svc.agree_version(db, svc.authenticate(db, bob_raw, "web"), world["pid"], aid, 3)  # not your own save
+            svc.agree_version(db, bob, world["pid"], aid, 2)  # a version Bob uploaded himself needs a teammate
+        # D4: Bob may confirm his own AI's save. It shows as his confirmation, not a teammate's agreement.
+        def card():
+            return next(e for e in workbench.timeline(db, bob, world["pid"])["entries"] if e.get("type") == "version" and e["version"] == 3)
+        assert card()["can_agree"] and card()["mine"] and not card()["confirmed"]
+        r = svc.agree_version(db, bob, world["pid"], aid, 3)
+        assert not card()["can_agree"] and card()["confirmed"] == "Bob"
+        assert r["agreed"] == [] and "Teammates still see it as waiting" in r["message"]
+        f = next(f for f in svc.get_state(db, bob, world["pid"])["files"] if f["name"] == "Model.xlsx")
+        assert f["confirmed_by_saver"] and f["agreed_by"] == []
+        brief = svc.get_context(db, svc.authenticate(db, world["alice_login"], "web"), world["pid"])["brief_markdown"]
+        assert "No teammate has agreed yet (Bob confirmed it)" in brief
+        assert "Waiting on you: agree with or discuss Model.xlsx v3" in brief  # still waits on Alice
         eve_raw, _ = svc.login(db, "eve@example.com", "a long password", 1)
         with pytest.raises(svc.NotFound):
             svc.agree_version(db, svc.authenticate(db, eve_raw, "web"), world["pid"], aid, 3)

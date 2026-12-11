@@ -552,6 +552,7 @@ def _version_dict(db: Session, art: Artifact, ver: ArtifactVersion) -> dict:
         "analysis_status": ver.analysis_status,
         "analysis_summary": (ver.analysis or {}).get("summary"),
         "agreed_by": [a["name"] for a in (ver.review or {}).get("agreed") or []],
+        "confirmed_by_saver": bool((ver.review or {}).get("own")),
     }
 
 
@@ -914,9 +915,19 @@ def agree_version(db: Session, actor: Actor, project_id: Any, artifact_id: Any, 
     )
     if ver is None:
         raise NotFound("Version not found.")
-    if ver.uploaded_by == actor.user.id:
-        raise Forbidden("You saved this version (or your AI did for you); your teammates agree or discuss it.")
     rv = dict(ver.review or {})
+    if ver.uploaded_by == actor.user.id:
+        # D4 (2026-12-11): you may confirm your own AI's save. It is shown as your own
+        # confirmation and still waits for a teammate; it doesn't set aside anyone's drafts.
+        if ver.uploaded_via != "connector":
+            raise Forbidden("You saved this version yourself; your teammates agree with it or discuss it.")
+        if not rv.get("own"):
+            ver.review = rv | {"own": {"name": actor.user.display_name, "at": _iso(utcnow())}}
+            _bump(db, project, actor, "artifact.version.confirmed", "artifact", art.id,
+                  f"{actor.user.display_name} confirmed their AI's save of {art.name} v{ver.version}")
+            db.flush()
+        return {"artifact_id": str(art.id), "version": ver.version, "agreed": [a["name"] for a in rv.get("agreed") or []],
+                "message": f"Confirmed {art.name} v{ver.version}. Teammates still see it as waiting until one of them agrees."}
     agreed = list(rv.get("agreed") or [])
     if any(a.get("user_id") == str(actor.user.id) for a in agreed):
         return {"artifact_id": str(art.id), "version": ver.version, "agreed": [a["name"] for a in agreed]}
@@ -1074,6 +1085,8 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
             out += f'. Why: "{f["note"]}"'
         if f["uploaded_via"] == "connector" and f["version"] > 1:
             out += f". Agreed by {', '.join(f['agreed_by'])}" if f["agreed_by"] else ". No teammate has agreed yet"
+            if f.get("confirmed_by_saver"):
+                out += f" ({f['uploaded_by']} confirmed it)"
             reps = [db.get(LogItem, _uuid(r)) for r in f.get("replaces") or []]
             nums = [f'#{r.number} ("{_clip(r.text)}")' for r in reps if r is not None]
             if nums:

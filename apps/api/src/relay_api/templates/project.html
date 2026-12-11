@@ -223,10 +223,11 @@
               {% if e.via == "connector" and e.version > 1 %}
               <div class="wb-agree">
                 {% if e.agreed %}<span class="pill green">agreed by {{ e.agreed | join(", ") }}</span>
-                {% elif not e.can_agree %}<span class="pill blue">waiting on teammates</span>{% endif %}
+                {% elif not e.can_agree or e.mine %}<span class="pill blue">waiting on teammates</span>{% endif %}
+                {% if e.confirmed %}<span class="pill green">{{ "you" if e.mine else e.confirmed }} confirmed {{ "your" if e.mine else "their" }} AI's save</span>{% endif %}
                 {% if e.can_agree %}
                 <form method="post" action="/p/{{ state.project_id }}/files/{{ e.artifact_id }}/v/{{ e.version }}/agree">
-                  <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn pri" type="submit">Agree</button>
+                  <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn pri" type="submit"{% if e.mine %} title="Say this is what you wanted; teammates still agree or discuss it"{% endif %}>{{ "Confirm" if e.mine else "Agree" }}</button>
                 </form>{% endif %}
                 {% if timeline.can_write %}
                 <details class="wb-discuss"><summary class="btn">Discuss{% if e.discussion %} ({{ e.discussion }}){% endif %}</summary>

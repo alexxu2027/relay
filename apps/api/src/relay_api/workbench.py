@@ -190,8 +190,10 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
                 "type": "version",
                 "via": ver.uploaded_via,
                 "agreed": agreed,
-                "can_agree": (ver.uploaded_via == "connector" and ver.uploaded_by != actor.user.id
-                              and actor.user.display_name not in agreed and role in ("owner", "editor")),
+                "mine": ver.uploaded_by == actor.user.id,
+                "confirmed": rv.get("own", {}).get("name") if rv.get("own") else None,
+                "can_agree": (ver.uploaded_via == "connector" and role in ("owner", "editor")
+                              and (not rv.get("own") if ver.uploaded_by == actor.user.id else actor.user.display_name not in agreed)),
                 "replaces": [{"number": r.number, "status": r.status, "text": r.text} for r in reps],
                 "discussion": discussion.get((str(art.id), ver.version), 0),
                 "artifact_id": str(art.id),
