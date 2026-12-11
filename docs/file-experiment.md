@@ -48,3 +48,28 @@ right away.
 - Spreadsheets edited with Python libraries (openpyxl) lose saved formula results until Excel
   recalculates. Relay's change check flags those cells as "possibly stale" rather than trusting
   them. Whether that is good enough is part of what this test tells us.
+
+## Result, 2026-12-10 (owner with Claude on claude.ai, synthetic Sphere set)
+
+It worked end to end. Asked to set FY2027 base EBITDA to 400 and save:
+
+- Claude called `open_file`, edited a copy in its code tool and worked out the new target ($58).
+- Before saving, it stopped and pointed out that 400 would undo Nacho's change from minutes
+  earlier and go against his pending decision #3, and asked for a reason. This is the shared
+  session working: it knew what the teammate did and why.
+- After the owner gave a reason, it saved with `save_file`. Model.xlsx v3 appeared in the shared
+  session as "Alex's AI" with the before/after cells (365 to 400, 51 to 58) and the reason.
+- Formula results were right: the target cell carried 58, with no "possibly stale" flag.
+- **Both directions went inline (base64).** The server saw no download or upload link use, so
+  the links were either blocked in Claude's sandbox or not tried. Fine for a 6 KB test file;
+  real models (hundreds of KB) need the link route. Next: retry with the tunnel domain allowed.
+
+Problems found:
+
+1. **The change check missed the deck and write-up.** It compares v3 only with v2, so it looks
+   for $365m and $51. The documents still say $420m and $62 (from v1), so it reported "no
+   document still quotes the old numbers", and open item #2 still says "should be $365m",
+   which is now wrong. Claude noticed and listed the places itself. Fix: check documents for
+   any earlier value of a changed cell, and update or replace the earlier check item.
+2. **Decision #3 still shows "waiting on you"** although the save's reason says it replaces it.
+   Belongs to step 2 (agree or discuss on AI saves, linking a save to the decision it changes).
