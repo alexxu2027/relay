@@ -102,7 +102,9 @@ def test_draft_review_and_context(team):
     ctx = alice.get(f"/v1/projects/{pid}/context").json()
     brief = ctx["brief_markdown"]
     assert "Cut FY2027 base EBITDA to $365m" in brief and "lower utilization" in brief
-    assert "Venue catalyst" not in brief and "Provisional idea" not in brief
+    assert "Venue catalyst" not in brief
+    # A teammate's draft shows only as something waiting on you, marked as a draft.
+    assert [line for line in brief.splitlines() if "Provisional idea" in line] == ['- Waiting on you: draft finding #3 by Bob: "Provisional idea" (agree or decline).']
     assert f"Project revision {ctx['project_revision']}" in brief
 
     with_drafts = alice.get(f"/v1/projects/{pid}/context", params={"include_drafts": True}).json()["brief_markdown"]
