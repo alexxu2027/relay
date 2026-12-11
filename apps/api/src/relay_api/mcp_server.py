@@ -185,7 +185,12 @@ def build_mcp(app_state) -> FastMCP:
         """Add a finding or decision to the project log as a DRAFT for a person to accept or
         reject. Ask the user before calling. kind: 'finding', 'decision' or 'open_item'. Use a new
         idempotency_key per distinct note; reuse it only to retry the same note."""
-        return run(lambda db, a: svc.add_log_item(db, a, project_id, kind, text, reason, {"via": "connector"}, idempotency_key))
+        def fn(db, a):
+            out = svc.add_log_item(db, a, project_id, kind, text, reason, {"via": "connector"}, idempotency_key)
+            word = {"open_item": "question"}.get(out["kind"], out["kind"])
+            return out | {"message": f"Saved as draft {word} #{out['number']}. Teammates see it and can agree or decline."}
+
+        return run(fn)
 
     @mcp.tool()
     def claim_editing(project_id: str, file: str, release: bool = False) -> dict[str, Any]:
@@ -194,7 +199,10 @@ def build_mcp(app_state) -> FastMCP:
 
         def fn(db, a):
             art = _artifact(db, a, project_id, file)
-            return svc.claim_editing(db, a, project_id, art.id, release)
+            out = svc.claim_editing(db, a, project_id, art.id, release)
+            msg = (f"You're no longer shown as editing {art.name}." if release else
+                   f"Teammates now see that you're editing {art.name}. It's released when you save a new version.")
+            return out | {"message": msg}
 
         return run(fn)
 

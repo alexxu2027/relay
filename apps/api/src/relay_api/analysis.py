@@ -90,13 +90,18 @@ def _describe(stale: list, source_name: str) -> str:
     return text + "."
 
 
+def _n(count: int, word: str) -> str:
+    """A count with the right plural, so people never read "place(s)"."""
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
 def _stale_summary(stale: list) -> str:
     """Count definite and to-check places separately, matching how the open item lists them."""
     definite = sum(1 for s in stale if s.confidence == "definite")
     review = len(stale) - definite
     if not stale:
         return "no document still quotes the old numbers"
-    out = f"{definite} place(s) in documents to update" if definite else ""
+    out = f"{_n(definite, 'place')} in documents to update" if definite else ""
     if review:
         out += (", " if out else "") + f"{review} to check"
     return out
@@ -227,9 +232,9 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
             blocks, doc_names = _current_documents(db, project, storage, tmp)
             stale = find_stale_references(_earlier_values(db, storage, art, ver, new, tmp), new, blocks)
             unrecalc = [c for c in changes if c.kind == "possibly_stale" or "cache_missing" in c.flags]
-            summary = f"v{ver.version} vs v{prev.version}: {len(changes)} cell change(s); {_stale_summary(stale)}"
+            summary = f"v{ver.version} vs v{prev.version}: {_n(len(changes), 'cell change')}; {_stale_summary(stale)}"
             if unrecalc:
-                summary += f"; {len(unrecalc)} formula result(s) may not be recalculated"
+                summary += f"; {_n(len(unrecalc), 'formula result')} may not be recalculated"
             ver.analysis = {
                 "summary": summary,
                 "compared_to_version": prev.version,

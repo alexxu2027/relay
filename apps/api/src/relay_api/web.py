@@ -277,6 +277,8 @@ def _post(request: Request, db: Session, project_id: str, csrf: str, fn, ok: str
         result = fn(actor)
         if isinstance(result, Response):
             return result
+        if isinstance(result, dict) and result.get("message"):
+            ok = result["message"]  # something the person should know, not just "Saved."
         return _back(_return_to(request, project_id), msg=ok)
     except AppError as e:
         db.rollback()

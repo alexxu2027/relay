@@ -79,7 +79,7 @@ def test_timeline_shows_change_reason_and_check(sphere):
     assert "saved a new version" in page and "v1 to v2" in page
     assert "Assumptions!C5" in page and "420" in page and "365" in page
     assert "Cut base EBITDA: the new guidance is lower" in page
-    assert "5 place(s) still use the old numbers, and 2 need a person to check" in page
+    assert "5 places still use the old numbers, and 2 need a person to check" in page
     assert "Deck.pptx slide 1 says" in page and "See all 7 in the checklist" in page
 
 

@@ -461,8 +461,15 @@ def upload_version(
             latest = db.scalar(
                 select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == current)
             )
+        if latest is not None:
+            who = ai_label(db.get(User, latest.uploaded_by).display_name, latest.uploaded_via)
+            why = f' Their reason: "{_clip(latest.note, 200).rstrip(".")}."' if latest.note else ""
+            msg = (f"Nothing was saved: {who} saved {name} v{current} at {latest.created_at:%H:%M} UTC, after the v{expected_version} you started from.{why} "
+                   f"Open v{current}, redo your change on it, and save again.")
+        else:
+            msg = f"Nothing was saved: {name} is new here, so start from version 0."
         raise Conflict(
-            f"{name} has changed since version {expected_version}; the current version is {current}.",
+            msg,
             {
                 "current_version": current,
                 "current_sha256": latest.sha256 if latest else None,
@@ -600,7 +607,7 @@ def claim_editing(db: Session, actor: Actor, project_id: Any, artifact_id: Any, 
     if claim is not None and claim.user_id != actor.user.id:
         holder = db.get(User, claim.user_id)
         raise Conflict(
-            f"{holder.display_name} is editing {art.name} (since {_iso(claim.since)}).",
+            f"{holder.display_name} is editing {art.name} (since {claim.since:%H:%M} UTC).",
             {"editing_by": holder.display_name, "since": _iso(claim.since)},
         )
     if claim is None:
@@ -712,8 +719,10 @@ def review_log_item(
     if item is None:
         raise NotFound("Item not found.")
     if item.item_revision != expected_revision:
+        did = {"accepted": "agreed with", "rejected": "declined", "resolved": "closed", "open": "reopened"}.get(item.status, "changed")
+        who = db.get(User, item.reviewed_by).display_name if item.reviewed_by else "Someone"
         raise Conflict(
-            f"Item #{item.number} changed since you loaded it (now revision {item.item_revision}, status {item.status}).",
+            f"{who} already {did} #{item.number} while you had it open, so your choice wasn't saved. Reload to see it.",
             {"current_revision": item.item_revision, "status": item.status},
         )
     allowed_from, new_status = _TRANSITIONS[action]
@@ -728,7 +737,27 @@ def review_log_item(
     item.project_revision = rev
     db.add(LogItemHistory(project_id=project.id, item_id=item.id, item_revision=item.item_revision, status=new_status, text=item.text, changed_by=actor.user.id, note=item.review_reason))
     db.flush()
-    return _item_dict(db, item)
+    out = _item_dict(db, item)
+    if action == "accept":
+        rivals = _pending_replacements(db, project, item)
+        if rivals:
+            out["message"] = (f"Agreed with #{item.number}. Note: {', '.join(rivals)} says it replaces this and nobody has agreed with it yet; "
+                              "discuss it with your teammate so the file and the decision match.")
+    return out
+
+
+def _pending_replacements(db: Session, project: Project, item: LogItem) -> list[str]:
+    """Saved versions, not yet agreed with, that say they replace this item."""
+    rows = db.execute(
+        select(ArtifactVersion, Artifact.name).join(Artifact, Artifact.id == ArtifactVersion.artifact_id)
+        .where(ArtifactVersion.project_id == project.id, ArtifactVersion.review.is_not(None))
+    ).all()
+    out = []
+    for ver, name in rows:
+        rv = ver.review or {}
+        if str(item.id) in (rv.get("replaces") or []) and not rv.get("agreed"):
+            out.append(f"{name} v{ver.version} (saved by {ai_label(db.get(User, ver.uploaded_by).display_name, ver.uploaded_via)})")
+    return out
 
 
 def stale_key(ref: dict) -> str:
@@ -745,6 +774,13 @@ def tick_stale_place(db: Session, actor: Actor, project_id: Any, item_id: Any, k
     )
     if item is None or item.kind != "open_item" or not (item.source or {}).get("check"):
         raise NotFound("Item not found.")
+    m = re.match(r"replaced by #(\d+)$", item.review_reason or "")
+    if item.status == "resolved" and m and done:
+        newer = db.scalar(select(LogItem).where(LogItem.project_id == project.id, LogItem.number == int(m.group(1))))
+        if newer is not None and key in {stale_key(r) for r in stale_places(db, project, newer)}:
+            out = tick_stale_place(db, actor, project_id, newer.id, key, done)
+            return out | {"message": f"Checklist #{item.number} was replaced by #{newer.number}, which uses the newest numbers. Your tick was recorded there."}
+        return _item_dict(db, item) | {"message": f"Checklist #{item.number} was replaced by #{m.group(1)}, which no longer lists this place. Nothing to do."}
     refs = stale_places(db, project, item)
     keys = {stale_key(r) for r in refs}
     if key not in keys:
@@ -901,7 +937,12 @@ def agree_version(db: Session, actor: Actor, project_id: Any, artifact_id: Any, 
         )
         db.add(LogItemHistory(project_id=project.id, item_id=it.id, item_revision=it.item_revision, status="rejected", text=it.text, changed_by=actor.user.id, note=it.review_reason))
     db.flush()
-    return {"artifact_id": str(art.id), "version": ver.version, "agreed": [a["name"] for a in agreed]}
+    out = {"artifact_id": str(art.id), "version": ver.version, "agreed": [a["name"] for a in agreed]}
+    if ver.version < art.current_version:
+        cur = db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == art.current_version))
+        who = ai_label(db.get(User, cur.uploaded_by).display_name, cur.uploaded_via)
+        out["message"] = f"Agreed with {art.name} v{ver.version}. Note: {who} has since saved v{cur.version}, which needs its own look."
+    return out
 
 
 def version_about(db: Session, project: Project, artifact_id: Any, version: Any) -> dict:

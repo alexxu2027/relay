@@ -256,7 +256,7 @@ def test_save_through_upload_link_and_stale_base_is_refused(server, world):
     msg = err(call(server, world["write_tok"], "save_file", {
         "project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "x",
         "content_base64": base64.b64encode(world["files"].model_v2.read_bytes()).decode()}))
-    assert "current version is 3" in msg
+    assert "Nothing was saved" in msg and "Model.xlsx v3" in msg and "Open v3" in msg
 
 
 def test_save_needs_write_access_and_a_reason(server, world):

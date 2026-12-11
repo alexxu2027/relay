@@ -214,7 +214,7 @@
                 <tr><th>Cell</th><th>What</th><th>Before</th><th>After</th></tr>
                 {% for c in e.changes %}<tr><td class="mono">{{ c.cell }}</td><td>{{ c.label }}</td><td class="mono">{{ c.before }}</td><td class="mono">{{ c.after }}</td></tr>{% endfor %}
               </table></div>
-              {% if e.more_changes %}<p class="muted">and {{ e.more_changes }} more change(s)</p>{% endif %}
+              {% if e.more_changes %}<p class="muted">and {{ e.more_changes }} more {{ 'change' if e.more_changes == 1 else 'changes' }}</p>{% endif %}
               {% elif e.version > 1 and e.summary %}<p class="muted" style="margin-top:6px">{{ e.summary }}</p>{% endif %}
               {% if e.note %}<div class="wb-why"><strong>Why:</strong> {{ e.note }}</div>
               {% elif e.version > 1 %}<p class="muted" style="margin-top:8px">No reason given.</p>{% endif %}
@@ -248,7 +248,7 @@
             <div style="flex:1; min-width:0">
               <div><span class="who">Relay</span> <span class="muted">checked the other files · {{ e.at_iso | clock }}</span>
                 {% if e.status == "resolved" %}<span class="pill green">all fixed</span>{% endif %}</div>
-              <p>{% if e.to_update %}{{ e.to_update }} place(s) still use the old numbers{% endif %}{% if e.to_update and e.to_check %}, and {% endif %}{% if e.to_check %}{{ e.to_check }} need a person to check{% endif %}.</p>
+              <p>{% if e.to_update %}{{ e.to_update }} {{ 'place still uses' if e.to_update == 1 else 'places still use' }} the old numbers{% endif %}{% if e.to_update and e.to_check %}, and {% endif %}{% if e.to_check %}{{ e.to_check }} {{ 'needs' if e.to_check == 1 else 'need' }} a person to check{% endif %}.</p>
               <ul style="margin:6px 0 0; padding-left:18px; font-size:13px; color:var(--wb-ink2)">
                 {% for p in e.places[:4] %}<li {% if p.done %}style="text-decoration:line-through; color:var(--wb-muted)"{% endif %}>{{ p.document }} {{ p.place }} says <span class="mono">{{ p.matched_text }}</span>{% if p.confidence == "definite" %}, should be {{ p.suggested }}{% else %} (check){% endif %}</li>{% endfor %}
               </ul>

@@ -180,6 +180,15 @@ with real Claude is next (`docs/file-experiment.md`).
 - **Round 1, catch-up brief** (1c474f6, 2f5c471): the brief lists a spreadsheet's cell changes under its file line, has a "Waiting on <name>" section (teammates' AI saves to agree with, teammates' drafts, out-of-date places) ending in one suggested next step, names the drafts a save replaces, and titles the event list "New since you or your AI last looked" when there is a previous receipt. Teammates' drafts now appear in the default brief, but only as "Waiting on you: draft ..." lines. Catch-up misses 13 to 2.
   - My slip: the first round 1 commit was pushed with one failing test (`test_project_flow`, which expected drafts hidden). Fixed in 2f5c471 within minutes; commits now wait on a clean full run.
 - **Round 2, Relay ticks what its files already show**: when a document is saved, every open checklist place in it whose old number is gone is ticked by Relay (`services.auto_tick_places`, event "Deck.pptx v2 saved: 3 places on #1 now fixed"; `source.auto_done` records which). A document's own check no longer opens a second checklist for places already listed (`source.keys` limits an item to its new places; this also stops a document's item from listing other spreadsheets' places). The brief shows only unfixed places, plus "(n already fixed.)". W1 page clicks 12 to 5, told twice 7 to 0, catch-up 2 to 0. Distance 40 to 24.
+- **Round 3, the second person is always told**:
+  - A refused save says who saved which version, when, their reason, and what to do: "Nothing was saved: Bob's AI saved Model.xlsx v2 at 00:41 UTC, after the v1 you started from. Their reason: ... Open v2, redo your change on it, and save again."
+  - A stale Agree/Decline says who got there first ("Bob already agreed with #1 while you had it open...").
+  - A tick on a checklist that was replaced moves to the newer checklist if the place is still listed there, and says so.
+  - Agreeing with an older version notes the newer one; agreeing with a draft that an unagreed save says it replaces notes the save.
+  - Page actions can now return their own message instead of "Saved." (`web._post` uses `result["message"]`).
+  - `publish_finding` and `claim_editing` return a plain `message`; the editing conflict shows "since 00:41 UTC" instead of a machine timestamp.
+  - "place(s)", "change(s)", "result(s)" became proper plurals.
+  - Races lost 2 to 0, races unclear 6 to 0, plain-message gaps 2 to 0, page jargon 4 to 0.
 
 ## Next (needs people)
 

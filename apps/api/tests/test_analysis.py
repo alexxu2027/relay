@@ -25,7 +25,7 @@ def test_model_v2_upload_flags_stale_deck_and_writeup(team, files):
     assert r2.status_code == 201
     body = r2.json()
     assert body["analysis_status"] == "done"
-    assert "2 cell change(s)" in body["analysis_summary"] and "5 place(s) in documents to update, 2 to check" in body["analysis_summary"]
+    assert "2 cell changes" in body["analysis_summary"] and "5 places in documents to update, 2 to check" in body["analysis_summary"]
 
     items = _open_items(alice, pid)
     assert len(items) == 1
@@ -63,7 +63,7 @@ def test_deck_uploaded_after_model_change_is_checked(team, files):
     assert _open_items(alice, pid) == []  # no documents yet
     r = alice.upload(pid, "Deck.pptx", files.deck.read_bytes(), 0)
     # slide 1 and slide 2 (body and notes) definite; slides 5 and 6 need review
-    assert "3 place(s) in documents to update, 2 to check" in r.json()["analysis_summary"]
+    assert "3 places in documents to update, 2 to check" in r.json()["analysis_summary"]
     (item,) = _open_items(alice, pid)
     assert "Old numbers from Model.xlsx v2" in item["text"] and "Deck.pptx slide 1" in item["text"]
 
@@ -72,7 +72,7 @@ def test_unrecalculated_model_is_called_out(team, files):
     alice, _, _, pid, _ = team
     alice.upload(pid, "Model.xlsx", files.model_v1.read_bytes(), 0)
     r = alice.upload(pid, "Model.xlsx", files.model_v2_stale.read_bytes(), 1)
-    assert "1 formula result(s) may not be recalculated" in r.json()["analysis_summary"]
+    assert "1 formula result may not be recalculated" in r.json()["analysis_summary"]
 
 
 def test_unreadable_file_still_uploads(team, files):
@@ -109,7 +109,7 @@ def test_documents_lagging_several_versions_are_still_caught(team, files, tmp_pa
 
     v3 = synthetic._model(tmp_path / "Model_v3.xlsx", 400, bold_title=True, cached_target=58)
     r = alice.upload(pid, "Model.xlsx", v3.read_bytes(), 2, note="Guidance looks conservative")
-    assert "5 place(s) in documents to update, 2 to check" in r.json()["analysis_summary"], r.json()["analysis_summary"]
+    assert "5 places in documents to update, 2 to check" in r.json()["analysis_summary"], r.json()["analysis_summary"]
 
     items = {i["number"]: i for i in _open_items(alice, pid)}
     old_now, new = items[old["number"]], max(items.values(), key=lambda i: i["number"])
