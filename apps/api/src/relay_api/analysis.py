@@ -33,6 +33,7 @@ SHEET_EXT = {".xlsx", ".xlsm"}
 DOC_EXT = {".pptx", ".docx", ".md", ".txt"}
 MAX_LISTED = 12
 MAX_STORED_CHANGES = 500
+MAX_HISTORY = 20  # earlier versions searched for old numbers
 
 
 def _ext(name: str) -> str:
@@ -101,7 +102,7 @@ def _stale_summary(stale: list) -> str:
     return out
 
 
-def _open_item(db: Session, project: Project, actor: svc.Actor, text: str, reason: str, source: dict) -> None:
+def _open_item(db: Session, project: Project, actor: svc.Actor, text: str, reason: str, source: dict) -> LogItem:
     number = (db.scalar(select(LogItem.number).where(LogItem.project_id == project.id).order_by(LogItem.number.desc()).limit(1)) or 0) + 1
     sys_actor = svc.Actor(user=actor.user, via="system", token=actor.token)
     item = LogItem(
@@ -113,6 +114,56 @@ def _open_item(db: Session, project: Project, actor: svc.Actor, text: str, reaso
     rev = svc._bump(db, project, sys_actor, "open_item.created", "log_item", item.id, f"#{number} stale numbers found")
     item.project_revision = rev
     db.add(LogItemHistory(project_id=project.id, item_id=item.id, item_revision=1, status="open", text=item.text, changed_by=actor.user.id, note="created by change check"))
+    return item
+
+
+def _earlier_values(db: Session, storage, sheet: Artifact, cur: ArtifactVersion, new_wb, tmp: Path) -> list:
+    """Every earlier value of the cells that differ from the current version, newest first.
+    Documents can lag several versions behind (the deck may still quote v1 when v3 lands), so
+    checking only the previous version would miss them. A value that came back (v1 420, v2 365,
+    v3 420) is current again and is not listed."""
+    out, seen = [], set()
+    for n in range(cur.version - 1, max(0, cur.version - 1 - MAX_HISTORY), -1):
+        ver = _version(db, sheet, n)
+        if ver is None:
+            continue
+        try:
+            old_wb = extract_workbook(_materialize(storage, ver, sheet.name, tmp))
+        except Exception as exc:
+            log.warning("could not read %s v%s: %s", sheet.name, n, type(exc).__name__)
+            continue
+        for c in diff_workbooks(old_wb, new_wb):
+            key = (c.locator, repr(c.old_value))
+            if key not in seen:
+                seen.add(key)
+                out.append(c)
+    return out
+
+
+def _model_checks(db: Session, project: Project, sheet_id: str) -> list[LogItem]:
+    rows = db.scalars(
+        select(LogItem).where(LogItem.project_id == project.id, LogItem.kind == "open_item", LogItem.status == "open")
+    ).all()
+    return [
+        i for i in rows
+        if (i.source or {}).get("check") and sheet_id in ((i.source or {}).get("artifact_id"), (i.source or {}).get("model_artifact_id"))
+    ]
+
+
+def _supersede(db: Session, project: Project, actor: svc.Actor, old_items: list[LogItem], new_item: LogItem | None, why: str) -> None:
+    """Close older checks for the same model: the new check lists every place still out of
+    date, against today's numbers. Ticks don't carry over: a tick on the old list meant "changed
+    to the number that was current then", which may itself be out of date now."""
+    sys_actor = svc.Actor(user=actor.user, via="system", token=actor.token)
+    for it in old_items:
+        it.status = "resolved"
+        it.item_revision += 1
+        note = f"replaced by #{new_item.number}" if new_item is not None else why
+        it.review_reason = note
+        db.add(LogItemHistory(project_id=project.id, item_id=it.id, item_revision=it.item_revision, status="resolved", text=it.text, changed_by=actor.user.id, note=note))
+        summary = (f"Checklist #{it.number} replaced by #{new_item.number}, which uses the newest numbers" if new_item is not None
+                   else f"Checklist #{it.number} closed: {why}")
+        svc._bump(db, project, sys_actor, "open_item.resolved", "log_item", it.id, summary)
 
 
 def _current_documents(db: Session, project: Project, storage, tmp: Path, exclude: Any = None) -> list:
@@ -148,7 +199,7 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
             new = extract_workbook(_materialize(storage, ver, art.name, tmp))
             changes = diff_workbooks(old, new)
             blocks, doc_names = _current_documents(db, project, storage, tmp)
-            stale = find_stale_references(changes, new, blocks)
+            stale = find_stale_references(_earlier_values(db, storage, art, ver, new, tmp), new, blocks)
             unrecalc = [c for c in changes if c.kind == "possibly_stale" or "cache_missing" in c.flags]
             summary = f"v{ver.version} vs v{prev.version}: {len(changes)} cell change(s); {_stale_summary(stale)}"
             if unrecalc:
@@ -163,12 +214,17 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
                 "warnings": old.warnings + new.warnings,
             }
             ver.analysis_status = "done"
+            older = _model_checks(db, project, str(art.id))
+            item = None
             if stale:
-                _open_item(
+                item = _open_item(
                     db, project, actor, _describe(stale, f"{art.name} v{ver.version}"),
                     f"Found automatically when {actor.user.display_name} uploaded {art.name} v{ver.version}.",
                     {"artifact_id": str(art.id), "version": ver.version, "check": "stale_references"},
                 )
+            if older:
+                db.flush()
+                _supersede(db, project, actor, older, item, f"{art.name} v{ver.version} checked: nothing left to update")
         else:
             # A document: compare it with the latest change of every spreadsheet in the project.
             stale_all, checked = [], []
@@ -176,15 +232,14 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
             for sheet in db.scalars(select(Artifact).where(Artifact.project_id == project.id)).all():
                 if _ext(sheet.name) not in SHEET_EXT or sheet.current_version < 2:
                     continue
-                cur, prev = _version(db, sheet, sheet.current_version), _version(db, sheet, sheet.current_version - 1)
+                cur = _version(db, sheet, sheet.current_version)
                 try:
                     new = extract_workbook(_materialize(storage, cur, sheet.name, tmp))
-                    old = extract_workbook(_materialize(storage, prev, sheet.name, tmp))
                 except Exception as exc:
                     log.warning("could not read %s: %s", sheet.name, type(exc).__name__)
                     continue
-                found = find_stale_references(diff_workbooks(old, new), new, blocks)
-                checked.append(f"{sheet.name} v{prev.version} to v{cur.version}")
+                found = find_stale_references(_earlier_values(db, storage, sheet, cur, new, tmp), new, blocks)
+                checked.append(f"{sheet.name} v{cur.version}")
                 if found:
                     stale_all.append((sheet, cur, found))
             found_all = [s for _, _, f in stale_all for s in f]

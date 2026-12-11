@@ -153,6 +153,12 @@ with real Claude is next (`docs/file-experiment.md`).
 - **Not checked:** anything with real Claude. Whether claude.ai's code tool can reach the tunnel
   address is the main unknown.
 
+## 2026-12-10: File experiment run live; change check now catches documents several versions behind
+
+- **Live file test with real Claude passed** (details in `docs/file-experiment.md`): Claude opened Model.xlsx, edited it, warned that the edit undid Nacho's change, and saved v3 with a reason; the shared session showed it as "Alex's AI". Inline route works with no setup. The download link works once Relay's domain is added under Claude's Settings, Capabilities, Allowed websites.
+- **Fixed: the check missed documents that lag several versions.** A model upload used to compare only with the previous version. Now (`analysis._earlier_values`) it looks for any earlier value of a changed cell (up to 20 versions back), so a deck still quoting v1 is caught when v3 lands. A value that comes back (420, 365, 420) counts as current. Document uploads use the same rule.
+- **Older checklists are replaced, not left wrong.** When a new model check runs, open checklists for that model close with "replaced by #N" (or "nothing left to update"). Ticks don't carry over on purpose: a tick meant "changed to the number current then", which may itself be out of date.
+
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).

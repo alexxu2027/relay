@@ -94,3 +94,44 @@ def test_analysis_respects_access(team, files):
     alice, _, eve, pid, _ = team
     aid = alice.upload(pid, "Model.xlsx", files.model_v1.read_bytes(), 0).json()["artifact_id"]
     assert eve.get(f"/v1/projects/{pid}/files/{aid}/analysis").status_code == 404
+
+
+def test_documents_lagging_several_versions_are_still_caught(team, files, tmp_path):
+    """The live file test (2026-12-10): v1 420, v2 365, then an AI saved v3 at 400 while the deck
+    and write-up still quoted v1. Checking only v2 to v3 found nothing; now any earlier value
+    counts, and the new check replaces the old one (which suggested the outdated $365m)."""
+    alice, bob, _, pid, _ = team
+    alice.upload(pid, "Deck.pptx", files.deck.read_bytes(), 0)
+    alice.upload(pid, "Writeup.docx", files.writeup.read_bytes(), 0)
+    alice.upload(pid, "Model.xlsx", files.model_v1.read_bytes(), 0)
+    bob.upload(pid, "Model.xlsx", files.model_v2.read_bytes(), 1)
+    (old,) = _open_items(alice, pid)
+
+    v3 = synthetic._model(tmp_path / "Model_v3.xlsx", 400, bold_title=True, cached_target=58)
+    r = alice.upload(pid, "Model.xlsx", v3.read_bytes(), 2, note="Guidance looks conservative")
+    assert "5 place(s) in documents to update, 2 to check" in r.json()["analysis_summary"], r.json()["analysis_summary"]
+
+    items = {i["number"]: i for i in _open_items(alice, pid)}
+    old_now, new = items[old["number"]], max(items.values(), key=lambda i: i["number"])
+    assert old_now["status"] == "resolved" and old_now["review_reason"] == f"replaced by #{new['number']}"
+    assert new["status"] == "open"
+    for expected in [
+        "Deck.pptx slide 1 still says $420m (now $400m)",
+        "Deck.pptx slide 2 still says $62 (now $58)",
+        "Writeup.docx para 2 still says $420,000,000 (now $400m)",
+    ]:
+        assert expected in new["text"], new["text"]
+    assert "$365m" not in new["text"] and "$51" not in new["text"]
+    assert "para 4" not in new["text"] and "slide 3" not in new["text"]  # still no false alarms
+
+
+def test_a_value_that_came_back_is_current_again(team, files, tmp_path):
+    alice, bob, _, pid, _ = team
+    alice.upload(pid, "Deck.pptx", files.deck.read_bytes(), 0)
+    alice.upload(pid, "Model.xlsx", files.model_v1.read_bytes(), 0)
+    bob.upload(pid, "Model.xlsx", files.model_v2.read_bytes(), 1)
+    back = synthetic._model(tmp_path / "Model_back.xlsx", 420, bold_title=False, cached_target=62)
+    r = alice.upload(pid, "Model.xlsx", back.read_bytes(), 2)
+    assert "no document still quotes the old numbers" in r.json()["analysis_summary"]
+    (item,) = _open_items(alice, pid)
+    assert item["status"] == "resolved" and "nothing left to update" in item["review_reason"]
