@@ -552,6 +552,7 @@ def _version_dict(db: Session, art: Artifact, ver: ArtifactVersion) -> dict:
         "analysis_status": ver.analysis_status,
         "analysis_summary": (ver.analysis or {}).get("summary"),
         "agreed_by": [a["name"] for a in (ver.review or {}).get("agreed") or []],
+        "agreed_through_ai": [a["name"] for a in (ver.review or {}).get("agreed") or [] if a.get("via") == "connector"],
         "confirmed_by_saver": bool((ver.review or {}).get("own")),
     }
 
@@ -921,8 +922,13 @@ def mark_replaces(db: Session, ver: ArtifactVersion, items: list[LogItem]) -> No
 
 def agree_version(db: Session, actor: Actor, project_id: Any, artifact_id: Any, version: int) -> dict:
     """A person agrees with a saved version (usually a teammate's AI save). Agreeing also
-    declines the drafts the save said it replaces, since a person has now chosen the new one."""
-    project, _ = _membership(db, actor, project_id, "review", lock=True)
+    declines the drafts the save said it replaces, since a person has now chosen the new one.
+
+    D5 (2026-12-11): a person's AI may agree for them once they say so in the chat. It needs
+    a write connection, and is recorded and shown as "through their AI"."""
+    by_ai = not actor.is_person_session
+    project, _ = _membership(db, actor, project_id, "write" if by_ai else "review", lock=True)
+    how = " through their AI" if by_ai else ""
     art = _artifact(db, project, artifact_id)
     ver = db.scalar(
         select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == int(version)).with_for_update()
@@ -936,25 +942,25 @@ def agree_version(db: Session, actor: Actor, project_id: Any, artifact_id: Any, 
         if ver.uploaded_via != "connector":
             raise Forbidden("You saved this version yourself; your teammates agree with it or discuss it.")
         if not rv.get("own"):
-            ver.review = rv | {"own": {"name": actor.user.display_name, "at": _iso(utcnow())}}
+            ver.review = rv | {"own": {"name": actor.user.display_name, "at": _iso(utcnow()), **({"via": "connector"} if by_ai else {})}}
             _bump(db, project, actor, "artifact.version.confirmed", "artifact", art.id,
-                  f"{actor.user.display_name} confirmed their AI's save of {art.name} v{ver.version}")
+                  f"{actor.user.display_name} confirmed their AI's save of {art.name} v{ver.version}{how}")
             db.flush()
         return {"artifact_id": str(art.id), "version": ver.version, "agreed": [a["name"] for a in rv.get("agreed") or []],
                 "message": f"Confirmed {art.name} v{ver.version}. Teammates still see it as waiting until one of them agrees."}
     agreed = list(rv.get("agreed") or [])
     if any(a.get("user_id") == str(actor.user.id) for a in agreed):
         return {"artifact_id": str(art.id), "version": ver.version, "agreed": [a["name"] for a in agreed]}
-    agreed.append({"user_id": str(actor.user.id), "name": actor.user.display_name, "at": _iso(utcnow())})
+    agreed.append({"user_id": str(actor.user.id), "name": actor.user.display_name, "at": _iso(utcnow()), **({"via": "connector"} if by_ai else {})})
     ver.review = rv | {"agreed": agreed}
-    _bump(db, project, actor, "artifact.version.agreed", "artifact", art.id, f"{actor.user.display_name} agreed with {art.name} v{ver.version}")
+    _bump(db, project, actor, "artifact.version.agreed", "artifact", art.id, f"{actor.user.display_name} agreed with {art.name} v{ver.version}{how}")
     for item_id in rv.get("replaces") or []:
         it = db.scalar(select(LogItem).where(LogItem.project_id == project.id, LogItem.id == _uuid(item_id)).with_for_update())
         if it is None or it.status != "draft":
             continue
         it.status = "rejected"
         it.item_revision += 1
-        it.review_reason = f"Replaced by {art.name} v{ver.version}"
+        it.review_reason = f"Replaced by {art.name} v{ver.version}" + (f" ({actor.user.display_name} agreed{how})" if by_ai else "")
         it.reviewed_by = actor.user.id
         it.updated_at = utcnow()
         it.project_revision = _bump(
@@ -963,6 +969,8 @@ def agree_version(db: Session, actor: Actor, project_id: Any, artifact_id: Any, 
         db.add(LogItemHistory(project_id=project.id, item_id=it.id, item_revision=it.item_revision, status="rejected", text=it.text, changed_by=actor.user.id, note=it.review_reason))
     db.flush()
     out = {"artifact_id": str(art.id), "version": ver.version, "agreed": [a["name"] for a in agreed]}
+    if by_ai:
+        out["message"] = f"Agreed with {art.name} v{ver.version} for {actor.user.display_name}. Teammates see it as agreed through your AI."
     if ver.version < art.current_version:
         cur = db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == art.current_version))
         who = ai_label(db.get(User, cur.uploaded_by).display_name, cur.uploaded_via)
@@ -1098,7 +1106,8 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         if f["version"] > 1 and f["note"]:
             out += f'. Why: "{f["note"]}"'
         if f["uploaded_via"] == "connector" and f["version"] > 1:
-            out += f". Agreed by {', '.join(f['agreed_by'])}" if f["agreed_by"] else ". No teammate has agreed yet"
+            names = [n + (" (through their AI)" if n in f.get("agreed_through_ai", []) else "") for n in f["agreed_by"]]
+            out += f". Agreed by {', '.join(names)}" if names else ". No teammate has agreed yet"
             if f.get("confirmed_by_saver"):
                 out += f" ({f['uploaded_by']} confirmed it)"
             reps = [db.get(LogItem, _uuid(r)) for r in f.get("replaces") or []]
@@ -1194,7 +1203,7 @@ def _waiting_lines(db: Session, project: Project, actor: Actor, files: list[dict
     user = actor.user.display_name
     if saves:
         f = saves[0]
-        step = f"Suggested next step for {user}: read what changed in {f['name']} v{f['version']} and why, then agree with it or discuss it."
+        step = f"Suggested next step for {user}: read what changed in {f['name']} v{f['version']} and why, then agree with it (saying so here is enough) or discuss it."
     elif out_of_date:
         step = f"Suggested next step for {user}: update the out-of-date places (open_file, edit, save_file with a reason)."
     elif drafts:

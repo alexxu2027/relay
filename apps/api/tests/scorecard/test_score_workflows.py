@@ -13,7 +13,8 @@ from harness import Steps, ToolFailed, b64, current_bytes, open_places, read_cel
 
 # Chat tools for the steps that today need the page. When a round adds one, name it here and
 # give the arguments; the loop then uses chat instead of the page. None means "page only".
-CHAT_AGREE = None  # e.g. ("agree_with_save", lambda pid, f: {"project_id": pid, "file": f["name"], "version": f["version"]})
+# D5 (2026-12-11): the AI agrees for the person once they say so in chat.
+CHAT_AGREE = ("agree_with_save", lambda pid, f: {"project_id": pid, "file": f["name"], "version": f["version"]})
 # Round 4 (2026-12-11): the AI ticks checklist places once the person has looked at them in chat.
 CHAT_TICK = ("mark_places_checked", lambda pid, number, keys: {"project_id": pid, "item_number": number, "places": keys})
 
@@ -114,16 +115,18 @@ def test_w2_two_at_once(app, server, tmp_path, score):
     bob.chat("save_file", {"project_id": pid, "file": "Model.xlsx", "based_on_version": 1, "reason": BOB_REASON, "content_base64": b64(bob_edit)})
 
     alice_edit = set_cells(base64.b64decode(a["content_base64"]), {"Assumptions!C9": 1700})
-    refused = None
+    refused, latest = None, None
     try:
         alice.chat("save_file", {"project_id": pid, "file": "Model.xlsx", "based_on_version": 1,
                                  "reason": "Net debt now includes the new leases.", "content_base64": b64(alice_edit)})
     except ToolFailed as e:
-        refused = str(e)
+        refused, latest = str(e), e.extra.get("latest")
     assert refused is not None, "Alice's save from the old version must be refused"
 
-    # Alice's AI redoes its edit on the newest version, the way the refusal tells it to.
-    latest = alice.chat("open_file", {"project_id": pid, "file": "Model.xlsx", "include_content": True})
+    # Alice's AI redoes its edit on the newest version, the way the refusal tells it to. If the
+    # refusal handed the newer file back, it doesn't need to open it again.
+    if latest is None:
+        latest = alice.chat("open_file", {"project_id": pid, "file": "Model.xlsx", "include_content": True})
     merged = set_cells(base64.b64decode(latest["content_base64"]), {"Assumptions!C9": 1700})
     alice.chat("save_file", {"project_id": pid, "file": "Model.xlsx", "based_on_version": latest["version"],
                              "reason": "Net debt now includes the new leases.", "content_base64": b64(merged)})

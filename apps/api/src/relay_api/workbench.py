@@ -185,11 +185,12 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
             changes = _changes(ver)
             rv = ver.review or {}
             agreed = [a["name"] for a in rv.get("agreed") or []]
+            agreed_shown = [a["name"] + (" through their AI" if a.get("via") == "connector" else "") for a in rv.get("agreed") or []]
             reps = [r for r in (item(x) for x in rv.get("replaces") or []) if r is not None]
             entries.append(base | {
                 "type": "version",
                 "via": ver.uploaded_via,
-                "agreed": agreed,
+                "agreed": agreed_shown,
                 "mine": ver.uploaded_by == actor.user.id,
                 "confirmed": rv.get("own", {}).get("name") if rv.get("own") else None,
                 "can_agree": (ver.uploaded_via == "connector" and role in ("owner", "editor")

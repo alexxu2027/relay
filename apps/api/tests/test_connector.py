@@ -77,7 +77,7 @@ def err(res):
 def test_tools_listed(server, world):
     assert set(call(server, world["read_tok"], None)) == {
         "list_projects", "get_project_context", "get_changes_since", "get_file_changes",
-        "get_artifact_excerpt", "publish_finding", "claim_editing", "open_file", "save_file", "mark_places_checked",
+        "get_artifact_excerpt", "publish_finding", "claim_editing", "open_file", "save_file", "mark_places_checked", "agree_with_save",
     }
 
 
@@ -253,10 +253,15 @@ def test_save_through_upload_link_and_stale_base_is_refused(server, world):
     r2 = httpx.post(url, files={"file": ("Model.xlsx", world["files"].model_v2.read_bytes())})
     assert r2.status_code == 409 and r2.json()["details"]["current_version"] == 3
     # Inline save from a stale base fails the same way, and nothing is stored.
-    msg = err(call(server, world["write_tok"], "save_file", {
+    res = call(server, world["write_tok"], "save_file", {
         "project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "x",
-        "content_base64": base64.b64encode(world["files"].model_v2.read_bytes()).decode()}))
-    assert "Nothing was saved" in msg and "Model.xlsx v3" in msg and "Open v3" in msg
+        "content_base64": base64.b64encode(world["files"].model_v2.read_bytes()).decode()})
+    msg = err(res)
+    assert "Nothing was saved" in msg and "Model.xlsx v3" in msg and "attached here" in msg
+    # The refusal hands back v3 itself, so the AI can redo its edit without opening it again.
+    latest = json.loads(res.content[1].text)["latest"]
+    v3 = ok(call(server, world["read_tok"], "open_file", {"project_id": world["pid"], "file": "Model.xlsx", "include_content": True}))
+    assert latest["version"] == 3 and latest["content_base64"] == v3["content_base64"]
 
 
 def test_save_needs_write_access_and_a_reason(server, world):
@@ -327,9 +332,8 @@ def test_who_can_agree(server, world, app):
         "content_base64": base64.b64encode(world["files"].model_v1.read_bytes()).decode()}))
     with app.state.transaction() as db:
         aid = svc.get_state(db, svc.authenticate(db, world["alice_login"], "web"), world["pid"])["files"][1]["artifact_id"]
-        bob_token_actor = svc.authenticate(db, world["write_tok"], "connector")
-        with pytest.raises(svc.Forbidden):
-            svc.agree_version(db, bob_token_actor, world["pid"], aid, 3)  # an AI can't agree for a person
+        with pytest.raises(svc.Forbidden):  # a read-only connection can't agree
+            svc.agree_version(db, svc.authenticate(db, world["read_tok"], "connector"), world["pid"], aid, 3)
         bob_raw, _ = svc.login(db, "bob@example.com", "a long password", 1)
         bob = svc.authenticate(db, bob_raw, "web")
         with pytest.raises(svc.Forbidden):
@@ -406,3 +410,25 @@ def test_ai_marks_places_checked_after_asking(server, world):
     events = ok(call(server, world["read_tok"], "get_changes_since", {"project_id": world["pid"], "revision": 0}))["events"]
     assert any(e["summary"].startswith("Bob's AI fixed Deck.pptx") for e in events)
     assert "is not an out-of-date checklist" in err(call(server, world["write_tok"], "mark_places_checked", {"project_id": world["pid"], "item_number": 99, "places": ["x"]}))
+
+
+def test_ai_agrees_with_a_teammates_save_after_the_user_says_so(server, world, app):
+    """D5 (2026-12-11): once the user says they agree in chat, their AI records it, labeled."""
+    ok(call(server, world["write_tok"], "save_file", {
+        "project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "Q3 cut.",
+        "content_base64": base64.b64encode(world["files"].model_v1.read_bytes()).decode()}))
+    with app.state.transaction() as db:
+        alice = svc.authenticate(db, world["alice_login"], "web")
+        alice_ai, _ = svc.create_access_token(db, alice, world["pid"], "alice ai", True, 30)
+    r = ok(call(server, alice_ai, "agree_with_save", {"project_id": world["pid"], "file": "Model.xlsx", "version": 3}))
+    assert r["agreed"] == ["Alice"] and "through your AI" in r["message"]
+    with app.state.transaction() as db:
+        bob_raw, _ = svc.login(db, "bob@example.com", "a long password", 1)
+        bob = svc.authenticate(db, bob_raw, "web")
+        brief = svc.get_context(db, bob, world["pid"])["brief_markdown"]
+        assert "Agreed by Alice (through their AI)" in brief
+        card = next(e for e in workbench.timeline(db, bob, world["pid"])["entries"] if e.get("type") == "version" and e["version"] == 3)
+        assert card["agreed"] == ["Alice through their AI"]
+        assert any("Alice agreed with Model.xlsx v3 through their AI" in e["summary"] for e in svc.events_since(db, bob, world["pid"], 0, 200)["events"])
+        f = next(f for f in svc.get_state(db, bob, world["pid"])["files"] if f["name"] == "Model.xlsx")
+        assert f["agreed_through_ai"] == ["Alice"]

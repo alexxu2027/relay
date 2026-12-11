@@ -22,7 +22,12 @@ from relay_api import services as svc
 
 
 class ToolFailed(Exception):
-    """A tool call was refused; the text is what the AI sees."""
+    """A tool call was refused; the text is what the AI sees. extra: any data handed back with
+    the refusal (for example the newer file when a save was refused)."""
+
+    def __init__(self, text: str, extra: dict | None = None):
+        super().__init__(text)
+        self.extra = extra or {}
 
 
 @dataclass
@@ -74,7 +79,8 @@ class Person:
         self.steps.add(self.name, "chat", tool)
         res = call_tool(self.url, self.token, tool, args or {})
         if res.isError:
-            raise ToolFailed(res.content[0].text)
+            extra = json.loads(res.content[1].text) if len(res.content) > 1 else {}
+            raise ToolFailed(res.content[0].text, extra)
         return json.loads(res.content[0].text)
 
     def tools(self) -> set[str]:

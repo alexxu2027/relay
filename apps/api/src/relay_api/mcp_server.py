@@ -8,6 +8,7 @@ through the same services the API uses. Writes always arrive as drafts for a per
 from __future__ import annotations
 
 import base64
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -18,11 +19,12 @@ from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, Re
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import CallToolResult, TextContent
 from sqlalchemy import select
 
 from . import filelinks
 from . import services as svc
-from .errors import AppError, NotFound
+from .errors import AppError, Conflict, NotFound
 from .models import Artifact, LogItem
 from .oauth import SCOPES, RelayOAuthProvider
 
@@ -37,8 +39,10 @@ INSTRUCTIONS = (
     "and your reason at once. If your change goes against a decision or draft in the log, pass "
     "its number in replaces. Out-of-date checklists list open_places; places a saved file fixes "
     "are ticked automatically, and for places that need a person, ask the user and then call "
-    "mark_places_checked. Agreeing with a teammate's save is done by a person in Relay. Ask the "
-    "user before calling publish_finding, claim_editing, save_file or mark_places_checked. "
+    "mark_places_checked. When a teammate's AI saved a file, show the user what changed and "
+    "why; only if the user then clearly says they agree, call agree_with_save (it is shown as "
+    "agreed through their AI). Never agree on your own judgment. Ask the user before calling "
+    "publish_finding, claim_editing, save_file, mark_places_checked or agree_with_save. "
     "Never publish secrets or personal information."
 )
 MAX_EXCERPT = 200
@@ -237,6 +241,20 @@ def build_mcp(app_state) -> FastMCP:
         return run(fn)
 
     @mcp.tool()
+    def agree_with_save(project_id: str, file: str, version: int) -> dict[str, Any]:
+        """Record that the user agrees with a saved version of a file (usually one a teammate's
+        AI saved). Only call this after the user has seen what changed and why, and has clearly
+        told you in this chat that they agree. Never on your own judgment. Teammates see it as
+        "agreed by <user> through their AI". If the save says it replaces draft items, agreeing
+        sets those drafts aside. On the user's own AI's save it records their confirmation."""
+
+        def fn(db, a):
+            art = _artifact(db, a, project_id, file)
+            return svc.agree_version(db, a, project_id, art.id, version)
+
+        return run(fn)
+
+    @mcp.tool()
     def open_file(project_id: str, file: str, version: int | None = None, include_content: bool = False) -> dict[str, Any]:
         """Get a project file (default: its current version) to work on. Returns a download_url
         that works for 15 minutes without signing in: fetch it from your code or file tool to get
@@ -307,9 +325,30 @@ def build_mcp(app_state) -> FastMCP:
                 raise ToolError("content_base64 is not valid base64.") from None
             if len(data) > MAX_INLINE_BYTES:
                 raise ToolError("content_base64 is over 512 KB; leave it out and use the upload_url instead.")
-            return filelinks.save(app_state, db, a, project_id, name, based_on_version, reason, data, replaces)
+            try:
+                return filelinks.save(app_state, db, a, project_id, name, based_on_version, reason, data, replaces)
+            except Conflict as exc:
+                return _refused_with_latest(db, a, project_id, name, exc)
 
         return run(fn)
+
+    def _refused_with_latest(db, a, project_id: str, name: str, exc: Conflict):
+        """A save from an old version is refused. When the newer file is small, hand it back in
+        the refusal so the AI can redo its edit on it without another open_file call."""
+        cur = exc.details.get("current_version") or 0
+        if not cur:
+            raise exc
+        art = _artifact(db, a, project_id, name)
+        _, ver = svc.get_version(db, a, project_id, art.id, cur)
+        if ver.size > MAX_INLINE_BYTES:
+            raise ToolError(exc.message + " (It's over 512 KB, so use open_file's download_url.)")
+        latest = {"file": art.name, "version": ver.version, "reason_given": ver.note,
+                  "content_base64": base64.b64encode(app_state.storage.get(ver.storage_key)).decode()}
+        text = exc.message + f" v{cur} is attached here, so you don't need to open it again."
+        # The file goes in the text content, which every host passes on; the structured part
+        # (required by the tool's declared output) stays small so the file isn't sent twice.
+        return CallToolResult(isError=True, structuredContent={"saved": False, "message": text, "current_version": cur},
+                              content=[TextContent(type="text", text=text), TextContent(type="text", text=json.dumps({"latest": latest}))])
 
     return mcp
 
