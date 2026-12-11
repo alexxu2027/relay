@@ -190,6 +190,7 @@ with real Claude is next (`docs/file-experiment.md`).
   - "place(s)", "change(s)", "result(s)" became proper plurals.
   - Races lost 2 to 0, races unclear 6 to 0, plain-message gaps 2 to 0, page jargon 4 to 0.
 - **D4 built**: a person can Confirm their own AI's save (`review.own`, event "artifact.version.confirmed", `confirmed_by_saver` in file data, "(Bob confirmed it)" in the brief). It still waits for a teammate and doesn't set aside drafts. Your own manual upload still needs a teammate.
+- **Round 4, tick from chat** (Alex said go on rounds 4 and 5): new connector tool `mark_places_checked(project_id, item_number, places)`; `get_project_context` items carry `open_places` with a `key` and `needs_a_person`. `tick_stale_place` accepts a person's AI with write access (shown as "Alice's AI fixed ..."). Agreeing with a save stays person-only on the page, because the PRD says only a human reviewer accepts material changes in the MVP (open question for Alex, ISSUES D5). W1 page clicks 5 to 1.
 
 ## Next (needs people)
 

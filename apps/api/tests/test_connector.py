@@ -77,7 +77,7 @@ def err(res):
 def test_tools_listed(server, world):
     assert set(call(server, world["read_tok"], None)) == {
         "list_projects", "get_project_context", "get_changes_since", "get_file_changes",
-        "get_artifact_excerpt", "publish_finding", "claim_editing", "open_file", "save_file",
+        "get_artifact_excerpt", "publish_finding", "claim_editing", "open_file", "save_file", "mark_places_checked",
     }
 
 
@@ -389,3 +389,20 @@ def test_discuss_a_version_on_the_page(server, world, app):
     assert "err=" in r.headers["location"]
     r = c.post(f"/p/{world['pid']}/files/{aid}/v/3/agree", data={"csrf": csrf}, headers={"referer": f"{server}/p/{world['pid']}"})
     assert "err=" not in r.headers["location"] and "agreed by Alice" in c.get(f"/p/{world['pid']}").text
+
+
+def test_ai_marks_places_checked_after_asking(server, world):
+    """The AI ticks a 'needs a person' place once the user has looked at it; the person never
+    leaves the chat. A read-only connection can't tick."""
+    ctx = ok(call(server, world["write_tok"], "get_project_context", {"project_id": world["pid"]}))
+    item = next(i for i in ctx["items"] if i.get("open_places"))
+    review = [p for p in item["open_places"] if p["needs_a_person"]]
+    assert review and all(p["key"] and p["says"] for p in review)
+    msg = err(call(server, world["read_tok"], "mark_places_checked", {"project_id": world["pid"], "item_number": item["number"], "places": [review[0]["key"]]}))
+    assert "read-only" in msg
+    r = ok(call(server, world["write_tok"], "mark_places_checked", {"project_id": world["pid"], "item_number": item["number"], "places": [review[0]["key"]]}))
+    assert r["message"].startswith(f"Marked 1 place on #{item['number']} as checked.")
+    assert review[0]["key"] not in {p["key"] for p in r["open_places"]}
+    events = ok(call(server, world["read_tok"], "get_changes_since", {"project_id": world["pid"], "revision": 0}))["events"]
+    assert any(e["summary"].startswith("Bob's AI fixed Deck.pptx") for e in events)
+    assert "is not an out-of-date checklist" in err(call(server, world["write_tok"], "mark_places_checked", {"project_id": world["pid"], "item_number": 99, "places": ["x"]}))

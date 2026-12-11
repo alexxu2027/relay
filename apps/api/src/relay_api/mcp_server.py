@@ -23,7 +23,7 @@ from sqlalchemy import select
 from . import filelinks
 from . import services as svc
 from .errors import AppError, NotFound
-from .models import Artifact
+from .models import Artifact, LogItem
 from .oauth import SCOPES, RelayOAuthProvider
 
 INSTRUCTIONS = (
@@ -35,8 +35,11 @@ INSTRUCTIONS = (
     "provisional. To work on a file, call open_file, edit your own copy, then save_file with a "
     "plain reason saying what changed and why; collaborators and their AIs see the new version "
     "and your reason at once. If your change goes against a decision or draft in the log, pass "
-    "its number in replaces. Ask the user before calling publish_finding, claim_editing or "
-    "save_file. Never publish secrets or personal information."
+    "its number in replaces. Out-of-date checklists list open_places; places a saved file fixes "
+    "are ticked automatically, and for places that need a person, ask the user and then call "
+    "mark_places_checked. Agreeing with a teammate's save is done by a person in Relay. Ask the "
+    "user before calling publish_finding, claim_editing, save_file or mark_places_checked. "
+    "Never publish secrets or personal information."
 )
 MAX_EXCERPT = 200
 MAX_INLINE_BYTES = 512 * 1024
@@ -203,6 +206,33 @@ def build_mcp(app_state) -> FastMCP:
             msg = (f"You're no longer shown as editing {art.name}." if release else
                    f"Teammates now see that you're editing {art.name}. It's released when you save a new version.")
             return out | {"message": msg}
+
+        return run(fn)
+
+    @mcp.tool()
+    def mark_places_checked(project_id: str, item_number: int, places: list[str]) -> dict[str, Any]:
+        """Tick places on an out-of-date checklist (an open item like #3). places: the `key`
+        values from that item's open_places in get_project_context. Use it when a place is fixed
+        in a file that wasn't saved through Relay, or when the user has looked at a place marked
+        needs_a_person and told you it is fine. Ask the user first; never tick a place the user
+        hasn't checked. Places fixed in a file saved through Relay are ticked automatically."""
+
+        def fn(db, a):
+            project, _ = svc._membership(db, a, project_id, "write")
+            item = db.scalar(select(LogItem).where(LogItem.project_id == project.id, LogItem.number == int(item_number)))
+            if item is None or item.kind != "open_item" or not (item.source or {}).get("check"):
+                raise NotFound(f"#{item_number} is not an out-of-date checklist in this project.")
+            msgs = []
+            for key in dict.fromkeys(places):
+                out = svc.tick_stale_place(db, a, project_id, item.id, key, True)
+                if out.get("message"):
+                    msgs.append(out["message"])
+            db.refresh(item)
+            left = svc._open_places(db, project, item).get("open_places", [])
+            n = len(dict.fromkeys(places))
+            msg = f"Marked {n} {'place' if n == 1 else 'places'} on #{item.number} as checked. "
+            msg += f"{len(left)} still open." if left else "Nothing is left on it."
+            return {"item": item.number, "status": item.status, "open_places": left, "message": " ".join(msgs + [msg])}
 
         return run(fn)
 

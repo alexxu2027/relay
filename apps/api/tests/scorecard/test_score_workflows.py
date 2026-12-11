@@ -14,7 +14,8 @@ from harness import Steps, ToolFailed, b64, current_bytes, open_places, read_cel
 # Chat tools for the steps that today need the page. When a round adds one, name it here and
 # give the arguments; the loop then uses chat instead of the page. None means "page only".
 CHAT_AGREE = None  # e.g. ("agree_with_save", lambda pid, f: {"project_id": pid, "file": f["name"], "version": f["version"]})
-CHAT_TICK = None  # e.g. ("mark_place_checked", lambda pid, p: {...})
+# Round 4 (2026-12-11): the AI ticks checklist places once the person has looked at them in chat.
+CHAT_TICK = ("mark_places_checked", lambda pid, number, keys: {"project_id": pid, "item_number": number, "places": keys})
 
 BOB_REASON = "Updated the model for the Q3 guidance cut."
 
@@ -45,8 +46,11 @@ def _finish(person, pid: str, app, steps: Steps) -> int:
                 told_twice += 1  # Relay's own file already shows it fixed, or another checklist asks the same
             seen.add(same)
         if CHAT_TICK:
+            by_item: dict[int, list[str]] = {}
             for p in places:
-                person.chat(CHAT_TICK[0], CHAT_TICK[1](pid, p))
+                by_item.setdefault(p["item_number"], []).append(p["key"])
+            for number, keys in by_item.items():
+                person.chat(CHAT_TICK[0], CHAT_TICK[1](pid, number, keys))
         else:
             if not page_open:
                 person.visit(pid)

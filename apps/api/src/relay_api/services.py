@@ -768,8 +768,9 @@ def stale_key(ref: dict) -> str:
 
 def tick_stale_place(db: Session, actor: Actor, project_id: Any, item_id: Any, key: str, done: bool) -> dict:
     """Mark one stale place in a change-check item as fixed (or not). When every place is
-    fixed, the item resolves itself; unticking one reopens it."""
-    project, _ = _membership(db, actor, project_id, "review", lock=True)
+    fixed, the item resolves itself; unticking one reopens it. A person's AI may tick too (with
+    write access): a tick records that a place was fixed or checked, it doesn't accept a change."""
+    project, _ = _membership(db, actor, project_id, "review" if actor.is_person_session else "write", lock=True)
     item = db.scalar(
         select(LogItem).where(LogItem.project_id == project.id, LogItem.id == _uuid(item_id, "item")).with_for_update()
     )
@@ -798,7 +799,7 @@ def tick_stale_place(db: Session, actor: Actor, project_id: Any, item_id: Any, k
     where = next(r for r in refs if stale_key(r) == key)
     word = "fixed" if done else "un-ticked"
     rev = _bump(db, project, actor, "open_item.checked", "log_item", item.id,
-                f"{actor.user.display_name} {word} {where.get('document')} {where.get('place') or where.get('locator')}")
+                f"{ai_label(actor.user.display_name, actor.via)} {word} {where.get('document')} {where.get('place') or where.get('locator')}")
     new_status = "resolved" if keys <= done_set else "open"
     if new_status != item.status and item.status in ("open", "resolved"):
         item.status = new_status
@@ -835,6 +836,19 @@ def auto_tick_places(db: Session, project: Project, actor: Actor, item: LogItem,
                           changed_by=actor.user.id, note=f"{why}: fixed {', '.join(sorted(new))}"[:MAX_TEXT]))
     db.flush()
     return n
+
+
+def _open_places(db: Session, project: Project, item: LogItem) -> dict:
+    """For an out-of-date checklist: the places not yet ticked, with the key an AI passes to
+    mark_places_checked."""
+    if item.kind != "open_item" or not (item.source or {}).get("check"):
+        return {}
+    done = set((item.source or {}).get("done") or [])
+    return {"open_places": [
+        {"key": p["key"], "document": p.get("document"), "place": p.get("place"), "says": p.get("matched_text"),
+         "should_be": p.get("suggested"), "needs_a_person": p.get("confidence") != "definite"}
+        for p in stale_places(db, project, item) if p["key"] not in done
+    ]}
 
 
 def check_item_line(db: Session, project: Project, item: LogItem) -> str:
@@ -1125,7 +1139,7 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         "as_of": as_of,
         "drafts_included": include_drafts,
         "files": files,
-        "items": [_item_dict(db, i) for i in items],
+        "items": [_item_dict(db, i) | _open_places(db, project, i) for i in items],
         "recent_changes": ev,
         "brief_markdown": "\n".join(md),
     }
