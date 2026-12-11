@@ -773,6 +773,50 @@ def tick_stale_place(db: Session, actor: Actor, project_id: Any, item_id: Any, k
     return _item_dict(db, item)
 
 
+def auto_tick_places(db: Session, project: Project, actor: Actor, item: LogItem, keys: set[str], why: str) -> int:
+    """Relay itself marks places fixed when a newly saved file no longer has the old number
+    there, so nobody has to tell Relay what its own files already show. Returns how many."""
+    src = dict(item.source or {})
+    done = set(src.get("done") or [])
+    new = keys - done
+    if not new:
+        return 0
+    src["done"] = sorted(done | new)
+    src["auto_done"] = sorted(set(src.get("auto_done") or []) | new)
+    item.source = src
+    item.item_revision += 1
+    item.updated_at = utcnow()
+    sys_actor = Actor(user=actor.user, via="system", token=actor.token)
+    n = len(new)
+    rev = _bump(db, project, sys_actor, "open_item.checked", "log_item", item.id, f"{why}: {n} {'place' if n == 1 else 'places'} on #{item.number} now fixed")
+    all_keys = {stale_key(r) for r in stale_places(db, project, item)}
+    if all_keys <= set(src["done"]) and item.status == "open":
+        item.status = "resolved"
+        rev = _bump(db, project, sys_actor, "open_item.resolved", "log_item", item.id, f"#{item.number} all places fixed")
+    item.project_revision = rev
+    db.add(LogItemHistory(project_id=project.id, item_id=item.id, item_revision=item.item_revision, status=item.status, text=item.text,
+                          changed_by=actor.user.id, note=f"{why}: fixed {', '.join(sorted(new))}"[:MAX_TEXT]))
+    db.flush()
+    return n
+
+
+def check_item_line(db: Session, project: Project, item: LogItem) -> str:
+    """An out-of-date checklist as it stands now: only the places nobody has fixed yet."""
+    from .analysis import _short
+
+    m = re.match(r"(?:Old|Possible old) numbers from (.+?)(?: still appear|\.|:|$)", item.text or "")
+    source = m.group(1) if m else "a spreadsheet"
+    done = set((item.source or {}).get("done") or [])
+    left = [p for p in stale_places(db, project, item) if p["key"] not in done]
+    definite = [f"{p['document']} {_short(p.get('locator', ''))} still says {p['matched_text']} (now {p['suggested']})" for p in left if p.get("confidence") == "definite"]
+    review = [f"{p['document']} {_short(p.get('locator', ''))} {p['matched_text']}" for p in left if p.get("confidence") != "definite"]
+    text = f"Old numbers from {source} still appear: " + "; ".join(definite) if definite else f"Possible old numbers from {source}"
+    if review:
+        text += ". Needs a person to check: " + "; ".join(review)
+    fixed = len(done)
+    return text + "." + (f" ({fixed} already fixed.)" if fixed else "")
+
+
 def stale_places(db: Session, project: Project, item: LogItem) -> list[dict]:
     """The stale places behind a change-check item, read from the stored analysis."""
     src = item.source or {}
@@ -788,6 +832,9 @@ def stale_places(db: Session, project: Project, item: LogItem) -> list[dict]:
     refs = (ver.analysis or {}).get("stale_references") or []
     if src.get("for_document"):
         refs = [r for r in refs if r.get("document") == src["for_document"]]
+    if src.get("keys") is not None:  # this item lists only these places (others were already on an open list)
+        keep = set(src["keys"])
+        refs = [r for r in refs if stale_key(r) in keep]
     seen, out = set(), []
     for r in refs:
         k = stale_key(r)
@@ -969,6 +1016,8 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
     recent_notes = {i.number for i in sorted((i for i in items if i.kind == "note"), key=lambda i: i.number)[-10:]}
 
     def line(it: LogItem) -> str:
+        if it.kind == "open_item" and (it.source or {}).get("check"):
+            return f"- #{it.number} {check_item_line(db, project, it)}"
         who = db.get(User, it.author_id).display_name
         tag = " [PROVISIONAL - not accepted]" if it.status == "draft" else ""
         why = f" Reason: {it.reason}" if it.reason else ""

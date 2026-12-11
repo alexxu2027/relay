@@ -166,6 +166,32 @@ def _supersede(db: Session, project: Project, actor: svc.Actor, old_items: list[
         svc._bump(db, project, sys_actor, "open_item.resolved", "log_item", it.id, summary)
 
 
+def _listed_places(db: Session, project: Project, sheet_id: str) -> set[str]:
+    """Places still unticked on open checklists for a spreadsheet."""
+    out = set()
+    for it in _model_checks(db, project, sheet_id):
+        done = set((it.source or {}).get("done") or [])
+        out |= {p["key"] for p in svc.stale_places(db, project, it)} - done
+    return out
+
+
+def _tick_fixed(db: Session, project: Project, actor: svc.Actor, art: Artifact, ver: ArtifactVersion, blocks: list) -> None:
+    """A new version of a document: tick every open place in it that no longer has the old
+    number (the text at that spot changed, or the spot is gone)."""
+    text = {b.locator: b.text for b in blocks}
+    items = db.scalars(select(LogItem).where(LogItem.project_id == project.id, LogItem.kind == "open_item", LogItem.status == "open")).all()
+    for it in items:
+        if not (it.source or {}).get("check"):
+            continue
+        done = set((it.source or {}).get("done") or [])
+        fixed = {
+            p["key"] for p in svc.stale_places(db, project, it)
+            if p["key"] not in done and p.get("document") == art.name and p.get("matched_text") not in text.get(p.get("locator"), "")
+        }
+        if fixed:
+            svc.auto_tick_places(db, project, actor, it, fixed, f"{art.name} v{ver.version} saved")
+
+
 def _current_documents(db: Session, project: Project, storage, tmp: Path, exclude: Any = None) -> list:
     blocks, names = [], []
     for art in db.scalars(select(Artifact).where(Artifact.project_id == project.id)).all():
@@ -229,6 +255,7 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
             # A document: compare it with the latest change of every spreadsheet in the project.
             stale_all, checked = [], []
             blocks = [type(b)(document=art.name, locator=b.locator, text=b.text) for b in extract_document(_materialize(storage, ver, art.name, tmp))]
+            _tick_fixed(db, project, actor, art, ver, blocks)
             for sheet in db.scalars(select(Artifact).where(Artifact.project_id == project.id)).all():
                 if _ext(sheet.name) not in SHEET_EXT or sheet.current_version < 2:
                     continue
@@ -250,10 +277,15 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
             }
             ver.analysis_status = "done"
             for sheet, cur, found in stale_all:
+                listed = _listed_places(db, project, str(sheet.id))
+                fresh = [f for f in found if svc.stale_key(asdict(f)) not in listed]
+                if not fresh:
+                    continue  # every place is already on an open checklist for this spreadsheet
                 _open_item(
-                    db, project, actor, _describe(found, f"{sheet.name} v{cur.version}"),
+                    db, project, actor, _describe(fresh, f"{sheet.name} v{cur.version}"),
                     f"Found automatically when {actor.user.display_name} uploaded {art.name} v{ver.version}.",
-                    {"artifact_id": str(art.id), "version": ver.version, "check": "stale_references", "model_artifact_id": str(sheet.id)},
+                    {"artifact_id": str(art.id), "version": ver.version, "check": "stale_references", "model_artifact_id": str(sheet.id),
+                     "keys": sorted({svc.stale_key(asdict(f)) for f in fresh})},
                 )
 
 

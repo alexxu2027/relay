@@ -175,6 +175,12 @@ with real Claude is next (`docs/file-experiment.md`).
 - Noticed, not yet scored: the people panel says "AI not connected yet" for Bob right after Bob's AI saved; a saved model whose formulas weren't recalculated shows the target as "(empty)".
 - Next: the improvement rounds, at most 5 per run, after Alex says go.
 
+## 2026-12-11: Improvement run 1 (Alex said go: rounds, then D4)
+
+- **Round 1, catch-up brief** (1c474f6, 2f5c471): the brief lists a spreadsheet's cell changes under its file line, has a "Waiting on <name>" section (teammates' AI saves to agree with, teammates' drafts, out-of-date places) ending in one suggested next step, names the drafts a save replaces, and titles the event list "New since you or your AI last looked" when there is a previous receipt. Teammates' drafts now appear in the default brief, but only as "Waiting on you: draft ..." lines. Catch-up misses 13 to 2.
+  - My slip: the first round 1 commit was pushed with one failing test (`test_project_flow`, which expected drafts hidden). Fixed in 2f5c471 within minutes; commits now wait on a clean full run.
+- **Round 2, Relay ticks what its files already show**: when a document is saved, every open checklist place in it whose old number is gone is ticked by Relay (`services.auto_tick_places`, event "Deck.pptx v2 saved: 3 places on #1 now fixed"; `source.auto_done` records which). A document's own check no longer opens a second checklist for places already listed (`source.keys` limits an item to its new places; this also stops a document's item from listing other spreadsheets' places). The brief shows only unfixed places, plus "(n already fixed.)". W1 page clicks 12 to 5, told twice 7 to 0, catch-up 2 to 0. Distance 40 to 24.
+
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).

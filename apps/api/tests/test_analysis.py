@@ -135,3 +135,34 @@ def test_a_value_that_came_back_is_current_again(team, files, tmp_path):
     assert "no document still quotes the old numbers" in r.json()["analysis_summary"]
     (item,) = _open_items(alice, pid)
     assert item["status"] == "resolved" and "nothing left to update" in item["review_reason"]
+
+
+def test_saving_a_fixed_document_ticks_its_places_and_does_not_repeat_them(team, files):
+    """Nobody should have to tell Relay what its own files already show (scorecard goal 2)."""
+    import io
+
+    from pptx import Presentation
+
+    alice, bob, _, pid, _ = team
+    alice.upload(pid, "Deck.pptx", files.deck.read_bytes(), 0)
+    alice.upload(pid, "Model.xlsx", files.model_v1.read_bytes(), 0)
+    bob.upload(pid, "Model.xlsx", files.model_v2.read_bytes(), 1)
+    prs = Presentation(io.BytesIO(files.deck.read_bytes()))
+    for n, slide in enumerate(prs.slides, 1):
+        for shape in slide.shapes:
+            if shape.has_text_frame and n in (1, 2):
+                for p in shape.text_frame.paragraphs:
+                    for run in p.runs:
+                        run.text = run.text.replace("$420m", "$365m").replace("$62", "$51")
+    out = io.BytesIO()
+    prs.save(out)
+    alice.upload(pid, "Deck.pptx", out.getvalue(), 1, note="new numbers")
+
+    items = [i for i in _open_items(alice, pid) if i["status"] == "open"]
+    assert len(items) == 1, items  # the deck's check repeats nothing already listed
+    done = set(items[0]["source"]["done"])
+    assert {k.split("|")[0] for k in done} == {"Deck.pptx"} and len(done) == 2  # slide 1 and slide 2 body
+    brief = alice.get(f"/v1/projects/{pid}/context").json()["brief_markdown"]
+    line = next(x for x in brief.splitlines() if x.startswith(f"- #{items[0]['number']} "))
+    assert "slide 1 still says" not in line and "speaker notes still says $62" in line  # notes not fixed yet
+    assert "(2 already fixed.)" in line
