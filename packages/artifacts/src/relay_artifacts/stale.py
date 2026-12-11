@@ -9,12 +9,13 @@ Confidence:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from .diff import CellChange
 from .extract import DocBlock, WorkbookCells
-from .numbers import CellMeaning, Mention, find_numbers, meaning_from_label, same_number, years_in
+from .numbers import CellMeaning, Mention, find_numbers, label_words, meaning_from_label, mentions_topic, same_number, years_in
 
 SNIPPET = 70
 
@@ -40,21 +41,25 @@ def _num(v: Any) -> float | None:
     return float(v)
 
 
-def _kinds_compatible(mention: Mention, meaning: CellMeaning) -> bool:
+def _kinds_compatible(mention: Mention, meaning: CellMeaning, on_topic: bool) -> bool:
+    """on_topic: the text names what the cell is about (its label words). A bare number with no
+    units only counts when it is on topic, so "75 investors" doesn't match "Diluted shares"."""
     if meaning.kind == "percent":
         return mention.kind == "percent"
     if meaning.kind == "multiple":
         return mention.kind == "multiple"
     if meaning.kind == "currency":
-        return mention.kind == "currency" or (mention.kind == "plain" and mention.has_scale_word)
-    return mention.kind in {"plain", "currency"}
+        return mention.kind == "currency" or (mention.kind == "plain" and (mention.has_scale_word or on_topic))
+    return mention.kind in {"plain", "currency"} and (mention.has_scale_word or on_topic)
 
 
 def _value_match(mention: Mention, value: float, meaning: CellMeaning) -> str | None:
     """'exact', 'unscaled' (same digits but units unstated), or None."""
     if same_number(mention.value, value * meaning.scale):
         return "exact"
-    if meaning.scale != 1 and not mention.has_scale_word and same_number(mention.value, value):
+    # Same digits with no units: "420", or "1,650" written out without "m".
+    no_units = not mention.has_scale_word or not re.search(r"[a-z%]", mention.text, re.IGNORECASE)
+    if meaning.scale != 1 and no_units and same_number(mention.value, value):
         return "unscaled"
     return None
 
@@ -104,8 +109,9 @@ def find_stale_references(
         ]
         for block in documents:
             text_years = years_in(block.text)
+            on_topic = mentions_topic(block.text, label_words(ch.label))
             for mention in find_numbers(block.text):
-                if not _kinds_compatible(mention, meaning):
+                if not _kinds_compatible(mention, meaning, on_topic):
                     continue
                 how = _value_match(mention, old, meaning)
                 if how is None:

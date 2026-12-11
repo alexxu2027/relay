@@ -52,6 +52,14 @@ CASES = [
     ("Our 12-month target is $51.", None),
     ("15 analysts cover the stock.", None),
     ("We met 75 investors on the roadshow.", None),
+    # Added in round 5 after the fix, as cases it wasn't tuned on.
+    ("FY2027 revenue of 420 is a coincidence.", None),
+    ("We plan 420 new stores.", None),
+    ("Shares: 75 million diluted.", "definite"),
+    ("The share count is 75.", "review"),
+    ("EBITDA guide of $420 million for FY2027 looks stale.", "definite"),
+    ("Net debt is 1,650.", "review"),
+    ("Margin expands to 18% by FY2029.", None),
 ]
 
 RANK = {None: 0, "review": 1, "definite": 2}

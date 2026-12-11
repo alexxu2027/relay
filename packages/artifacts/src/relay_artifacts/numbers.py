@@ -101,7 +101,7 @@ def meaning_from_label(label: str) -> CellMeaning:
         kind = "percent"
     elif "$" in low or "usd" in low or "price" in low:
         kind = "currency"
-    if kind == "currency":
+    if kind in ("currency", "plain"):  # counts such as "Diluted shares (m)" carry a scale too
         if re.search(r"\$\s?(bn|b)\b|\(\s*\$?\s?bn\s*\)|in billions", low):
             scale = 1e9
         elif re.search(r"\$\s?(m|mm|mn)\b|\(\s*\$?\s?(m|mm|mn)\s*\)|in millions", low):
@@ -109,6 +109,21 @@ def meaning_from_label(label: str) -> CellMeaning:
         elif re.search(r"\$\s?k\b|\(\s*\$?\s?k\s*\)|in thousands", low):
             scale = 1e3
     return CellMeaning(kind=kind, scale=scale, years=frozenset(years_in(label)))
+
+
+_GENERIC = {"base", "total", "with", "from", "year", "case", "adjusted", "month"}
+
+
+def label_words(label: str) -> set[str]:
+    """The words that say what a row is about ("Diluted shares (m)" -> shares, diluted), used to
+    tell "75 investors" apart from "75 diluted shares" when a number has no units."""
+    words = {w for w in re.findall(r"[a-z]{4,}", label.lower()) if w not in _GENERIC}
+    return {w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words}  # "shares" also matches "share count"
+
+
+def mentions_topic(text: str, words: set[str]) -> bool:
+    low = text.lower()
+    return any(re.search(r"\b" + re.escape(w), low) for w in words)
 
 
 def same_number(a: float, b: float) -> bool:

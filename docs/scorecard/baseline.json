@@ -9,10 +9,10 @@
     "value": 0
   },
   "detect_false_alarms": {
-    "value": 1
+    "value": 0
   },
   "detect_missed": {
-    "value": 2
+    "value": 0
   },
   "page_jargon": {
     "value": 0
