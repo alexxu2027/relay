@@ -33,7 +33,7 @@ from sqlalchemy import select
 
 from . import services as svc
 from .errors import AppError, NotFound
-from .models import AuthToken, User, utcnow
+from .models import ArtifactVersion, AuthToken, User, utcnow
 
 LINK_MINUTES = 15
 _KEY = (os.environ.get("RELAY_LINK_SECRET") or secrets.token_hex(32)).encode()
@@ -82,8 +82,8 @@ def download_link(base_url: str, actor: svc.Actor, project_id: str, artifact_id:
     return f"{base_url}/dl/" + make("dl", {"t": str(actor.token.id), "p": str(project_id), "a": str(artifact_id), "v": version})
 
 
-def upload_link(base_url: str, actor: svc.Actor, project_id: str, name: str, based_on: int, reason: str) -> str:
-    return f"{base_url}/ul/" + make("ul", {"t": str(actor.token.id), "p": str(project_id), "n": name, "b": based_on, "r": reason})
+def upload_link(base_url: str, actor: svc.Actor, project_id: str, name: str, based_on: int, reason: str, replaces: list[int] | None = None) -> str:
+    return f"{base_url}/ul/" + make("ul", {"t": str(actor.token.id), "p": str(project_id), "n": name, "b": based_on, "r": reason, "x": list(replaces or [])})
 
 
 def _error(e: AppError) -> JSONResponse:
@@ -137,20 +137,31 @@ async def upload(link: str, request: Request):
         p = read("ul", link)
         data = await _body(request, app.state.settings.max_upload_bytes)
         with app.state.transaction() as db:
-            return save(app.state, db, _actor(db, p["t"]), p["p"], p["n"], int(p["b"]), p["r"], data)
+            return save(app.state, db, _actor(db, p["t"]), p["p"], p["n"], int(p["b"]), p["r"], data, p.get("x"))
     except AppError as e:
         return _error(e)
 
 
-def save(state, db, actor: svc.Actor, project_id: str, name: str, based_on: int, reason: str, data: bytes) -> dict:
+def save(state, db, actor: svc.Actor, project_id: str, name: str, based_on: int, reason: str, data: bytes, replaces: list[int] | None = None) -> dict:
     """Save bytes as a new version from a connector and run the change check, in the caller's
     transaction. Returns what the AI should tell the person."""
     s = state.settings
+    project, _ = svc._membership(db, actor, project_id, "write")
+    items = svc.replaceable_items(db, project, replaces)  # fail before anything is stored
     r = svc.upload_version(db, state.storage, actor, project_id, name, data, based_on, None, s.max_upload_bytes, reason, s.project_quota_bytes)
+    if r["created"] and items:
+        ver = db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == svc._uuid(r["artifact_id"]), ArtifactVersion.version == r["version"]))
+        svc.mark_replaces(db, ver, items)
     hook = getattr(state, "after_upload", None)
     if hook is not None and r["created"]:
         r = hook(db, actor, project_id, r)
-    return summarize(r)
+    out = summarize(r)
+    if r["created"]:
+        out["message"] += " Teammates can agree with it or discuss it in Relay."
+        if items:
+            out["replaces"] = [f"#{i.number}" for i in items]
+            out["message"] += f" When a teammate agrees, {', '.join(out['replaces'])} will be set aside."
+    return out
 
 
 def summarize(r: dict) -> dict:

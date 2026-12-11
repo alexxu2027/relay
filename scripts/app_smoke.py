@@ -166,7 +166,7 @@ def main(base: str) -> int:
     @step("milestone check: Alice's AI sees Bob's change and the stale deck")
     def _():
         brief = ok(mcp(base, w["read_tok"], "get_project_context", {"project_id": w["pid"]}))["brief_markdown"]
-        check("Model.xlsx v2, uploaded by Bob" in brief, brief[:400])
+        check("Model.xlsx v2, saved by Bob" in brief, brief[:400])
         check("Deck.pptx slide 1 still says $420m (now $365m)" in brief, brief[:400])
         ch = ok(mcp(base, w["read_tok"], "get_file_changes", {"project_id": w["pid"], "file": "Model.xlsx"}))
         locs = {c["locator"]: (c["old_value"], c["new_value"]) for c in ch["analysis"]["changes"]}

@@ -96,7 +96,7 @@ def test_context_shows_what_collaborator_changed(server, world):
     """The core milestone check: Alice's AI learns what Bob changed without anyone forwarding anything."""
     ctx = ok(call(server, world["read_tok"], "get_project_context", {"project_id": world["pid"]}))
     brief = ctx["brief_markdown"]
-    assert "Model.xlsx v2, uploaded by Bob" in brief
+    assert "Model.xlsx v2, saved by Bob" in brief
     assert "Deck.pptx slide 1 still says $420m (now $365m)" in brief
     changes = ok(call(server, world["read_tok"], "get_file_changes", {"project_id": world["pid"], "file": "Model.xlsx"}))
     locs = {c["locator"]: (c["old_value"], c["new_value"]) for c in changes["analysis"]["changes"]}
@@ -271,3 +271,106 @@ def test_save_a_new_file(server, world):
         "project_id": world["pid"], "file": "Notes.md", "based_on_version": 0, "reason": "Start a notes file.",
         "content_base64": base64.b64encode(b"# Notes\nRevenue is $365m.\n").decode()}))
     assert r["saved"] and r["version"] == 1
+
+
+# ------------------------------------------------------------------ agree or discuss on AI saves
+
+
+def _alice_decision(app, world, text_="Use the new guidance ($365m) as the base case"):
+    with app.state.transaction() as db:
+        alice = svc.authenticate(db, world["alice_login"], "web")
+        return svc.add_log_item(db, alice, world["pid"], "decision", text_)["number"]
+
+
+def test_ai_save_can_replace_a_draft_and_a_teammate_agreeing_sets_it_aside(server, world, app):
+    n = _alice_decision(app, world)
+    reason = "Guidance looks conservative given Q3 margins, so base EBITDA goes back to $420m."
+    r = ok(call(server, world["write_tok"], "save_file", {
+        "project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": reason, "replaces": [n],
+        "content_base64": base64.b64encode(world["files"].model_v1.read_bytes()).decode()}))
+    assert r["replaces"] == [f"#{n}"] and "agree" in r["message"]
+
+    brief = ok(call(server, world["read_tok"], "get_project_context", {"project_id": world["pid"], "include_drafts": True}))["brief_markdown"]
+    assert f'Model.xlsx v3, saved by Bob\'s AI' in brief and f'Why: "{reason}"' in brief
+    assert "No teammate has agreed yet" in brief and f"Says it replaces #{n}" in brief
+    assert "[Model.xlsx v3 says it replaces this; not yet agreed]" in brief
+
+    with app.state.transaction() as db:
+        alice = svc.authenticate(db, world["alice_login"], "web")
+        tl = workbench.timeline(db, alice, world["pid"])
+        card = [e for e in tl["entries"] if e["type"] == "version"][-1]
+        assert card["can_agree"] and card["replaces"][0]["number"] == n and card["agreed"] == []
+        draft = [e for e in tl["entries"] if e.get("number") == n][0]
+        assert draft["replaced_by"] == {"name": "Model.xlsx", "version": 3, "agreed": False}
+        assert workbench.navigation(db, alice, world["pid"])["waiting_on_you"] == 1  # the AI save
+
+        aid = card["artifact_id"]
+        out = svc.agree_version(db, alice, world["pid"], aid, 3)
+        assert out["agreed"] == ["Alice"]
+        assert svc.agree_version(db, alice, world["pid"], aid, 3)["agreed"] == ["Alice"]  # twice is harmless
+        item = [i for i in svc.list_log(db, alice, world["pid"]) if i["number"] == n][0]
+        assert item["status"] == "rejected" and item["review_reason"] == "Replaced by Model.xlsx v3"
+        tl = workbench.timeline(db, alice, world["pid"])
+        lines = [e["text"] for e in tl["entries"] if e["type"] == "line"]
+        assert "Alice agreed with Model.xlsx v3" in lines and f"set aside decision #{n}: replaced by Model.xlsx v3" in lines
+        assert workbench.navigation(db, alice, world["pid"])["waiting_on_you"] == 0
+
+    brief = ok(call(server, world["read_tok"], "get_project_context", {"project_id": world["pid"]}))["brief_markdown"]
+    assert "Agreed by Alice" in brief and "No teammate has agreed yet" not in brief
+
+
+def test_who_can_agree(server, world, app):
+    ok(call(server, world["write_tok"], "save_file", {
+        "project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "r",
+        "content_base64": base64.b64encode(world["files"].model_v1.read_bytes()).decode()}))
+    with app.state.transaction() as db:
+        aid = svc.get_state(db, svc.authenticate(db, world["alice_login"], "web"), world["pid"])["files"][1]["artifact_id"]
+        bob_token_actor = svc.authenticate(db, world["write_tok"], "connector")
+        with pytest.raises(svc.Forbidden):
+            svc.agree_version(db, bob_token_actor, world["pid"], aid, 3)  # an AI can't agree for a person
+        bob_raw, _ = svc.login(db, "bob@example.com", "a long password", 1)
+        with pytest.raises(svc.Forbidden):
+            svc.agree_version(db, svc.authenticate(db, bob_raw, "web"), world["pid"], aid, 3)  # not your own save
+        eve_raw, _ = svc.login(db, "eve@example.com", "a long password", 1)
+        with pytest.raises(svc.NotFound):
+            svc.agree_version(db, svc.authenticate(db, eve_raw, "web"), world["pid"], aid, 3)
+
+
+def test_replaces_must_name_real_items_and_is_checked_before_saving(server, world, app):
+    args = {"project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "r", "replaces": [99],
+            "content_base64": base64.b64encode(world["files"].model_v1.read_bytes()).decode()}
+    assert "#99 is not a decision" in err(call(server, world["write_tok"], "save_file", args))
+    assert "#99 is not a decision" in err(call(server, world["write_tok"], "save_file", {k: v for k, v in args.items() if k != "content_base64"}))
+    assert ok(call(server, world["read_tok"], "open_file", {"project_id": world["pid"], "file": "Model.xlsx"}))["version"] == 2
+
+
+def test_upload_link_carries_replaces(server, world, app):
+    n = _alice_decision(app, world)
+    up = ok(call(server, world["write_tok"], "save_file", {
+        "project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "r", "replaces": [n]}))
+    r = httpx.post(here(server, up["upload_url"]), content=world["files"].model_v1.read_bytes())
+    assert r.status_code == 200 and r.json()["replaces"] == [f"#{n}"]
+
+
+def test_discuss_a_version_on_the_page(server, world, app):
+    ok(call(server, world["write_tok"], "save_file", {
+        "project_id": world["pid"], "file": "Model.xlsx", "based_on_version": 2, "reason": "Back to $420m.",
+        "content_base64": base64.b64encode(world["files"].model_v1.read_bytes()).decode()}))
+    c = httpx.Client(base_url=server, cookies={"relay_session": world["alice_login"]}, follow_redirects=False)
+    page = c.get(f"/p/{world['pid']}").text
+    assert "/v/3/agree" in page and "Discuss" in page and "waiting on teammates" not in page
+    import re as _re
+    csrf = _re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+    aid = _re.search(r'name="about_file" value="([^"]+)"', page).group(1)
+    r = c.post(f"/p/{world['pid']}/post", data={"csrf": csrf, "text": "Why not wait for Q4?", "about_file": aid, "about_version": "3"},
+               headers={"referer": f"{server}/p/{world['pid']}"})
+    assert r.status_code == 303 and "err=" not in r.headers["location"], r.headers["location"]
+    page = c.get(f"/p/{world['pid']}").text
+    assert "Discuss (1)" in page and "on <a" in page and "Model.xlsx v3</a>" in page and "Why not wait for Q4?" in page
+    brief = ok(call(server, world["read_tok"], "get_project_context", {"project_id": world["pid"]}))["brief_markdown"]
+    assert "Why not wait for Q4?" in brief
+    r = c.post(f"/p/{world['pid']}/post", data={"csrf": csrf, "text": "x", "about_file": aid, "about_version": "9"},
+               headers={"referer": f"{server}/p/{world['pid']}"})
+    assert "err=" in r.headers["location"]
+    r = c.post(f"/p/{world['pid']}/files/{aid}/v/3/agree", data={"csrf": csrf}, headers={"referer": f"{server}/p/{world['pid']}"})
+    assert "err=" not in r.headers["location"] and "agreed by Alice" in c.get(f"/p/{world['pid']}").text

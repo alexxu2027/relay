@@ -342,10 +342,19 @@ COMMANDS = {"/decision": "decision", "/question": "open_item", "/finding": "find
 
 
 @router.post("/p/{project_id}/post")
-def post_to_session(project_id: str, request: Request, text: str = Form(""), csrf: str = Form(""), db: Session = DB):
+def post_to_session(
+    project_id: str, request: Request, text: str = Form(""), csrf: str = Form(""),
+    about_file: str = Form(""), about_version: int = Form(0), db: Session = DB,
+):
     """The note box under the session. Plain text is a note everyone (and every AI) sees.
-    "/decision ..." proposes a decision, "/question ..." opens a question, "/finding ..." drafts a finding."""
+    "/decision ..." proposes a decision, "/question ..." opens a question, "/finding ..." drafts a finding.
+    With about_file and about_version (the Discuss box on a saved version), the note is about that version."""
     raw = (text or "").strip()
+    if about_file:
+        def discuss(a):
+            project, _ = svc._membership(db, a, project_id, "read")
+            return svc.add_log_item(db, a, project_id, "note", raw, "", svc.version_about(db, project, about_file, about_version))
+        return _post(request, db, project_id, csrf, discuss, "Posted to the discussion.")
     cmd, _, rest = raw.partition(" ")
     kind = COMMANDS.get(cmd.lower())
     if kind is None and raw.startswith("/"):
@@ -353,6 +362,11 @@ def post_to_session(project_id: str, request: Request, text: str = Form(""), csr
     body = rest.strip() if kind else raw
     done = {"decision": "Decision proposed. It waits for someone to agree.", "open_item": "Question added.", "finding": "Finding drafted for review."}.get(kind, "Note posted.")
     return _post(request, db, project_id, csrf, lambda a: svc.add_log_item(db, a, project_id, kind or "note", body), done)
+
+
+@router.post("/p/{project_id}/files/{artifact_id}/v/{version}/agree")
+def agree(project_id: str, artifact_id: str, version: int, request: Request, csrf: str = Form(""), db: Session = DB):
+    return _post(request, db, project_id, csrf, lambda a: svc.agree_version(db, a, project_id, artifact_id, version), "Agreed.")
 
 
 @router.post("/p/{project_id}/stale/{item_id}")

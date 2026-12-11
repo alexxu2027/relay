@@ -34,7 +34,8 @@ INSTRUCTIONS = (
     "get_changes_since; don't mention them to the user or put them in findings. Drafts are "
     "provisional. To work on a file, call open_file, edit your own copy, then save_file with a "
     "plain reason saying what changed and why; collaborators and their AIs see the new version "
-    "and your reason at once. Ask the user before calling publish_finding, claim_editing or "
+    "and your reason at once. If your change goes against a decision or draft in the log, pass "
+    "its number in replaces. Ask the user before calling publish_finding, claim_editing or "
     "save_file. Never publish secrets or personal information."
 )
 MAX_EXCERPT = 200
@@ -230,7 +231,8 @@ def build_mcp(app_state) -> FastMCP:
 
     @mcp.tool()
     def save_file(
-        project_id: str, file: str, based_on_version: int, reason: str, content_base64: str | None = None
+        project_id: str, file: str, based_on_version: int, reason: str, content_base64: str | None = None,
+        replaces: list[int] | None = None,
     ) -> dict[str, Any]:
         """Save your edited copy of a file as its new version. Ask the user first.
         reason: one or two plain sentences on what you changed and why; everyone sees it.
@@ -239,7 +241,10 @@ def build_mcp(app_state) -> FastMCP:
         Either pass content_base64 (files up to 512 KB), or leave it out to get an upload_url:
         POST the file bytes to it from your code tool within 15 minutes (raw body or a
         multipart form with one file). Relay then checks what changed and which other files
-        still quote old numbers, and tells you."""
+        still quote old numbers, and tells you.
+        replaces: numbers of log items this change overrides (for example a draft decision your
+        edit goes against, [3]). Teammates see the link; when one agrees with the new version,
+        those drafts are set aside."""
         reason = (reason or "").strip()
         if not reason:
             raise ToolError("reason is required: say what you changed and why.")
@@ -249,10 +254,11 @@ def build_mcp(app_state) -> FastMCP:
             for f in svc.get_state(db, a, project_id)["files"]:  # match an existing file's exact name
                 if f["name"].lower() == name.lower():
                     name = f["name"]
-            svc._membership(db, a, project_id, "write")  # fail now, not at upload time
+            project, _ = svc._membership(db, a, project_id, "write")  # fail now, not at upload time
+            svc.replaceable_items(db, project, replaces)
             if content_base64 is None:
                 return {
-                    "upload_url": filelinks.upload_link(base, a, project_id, name, based_on_version, reason),
+                    "upload_url": filelinks.upload_link(base, a, project_id, name, based_on_version, reason, replaces),
                     "link_minutes": filelinks.LINK_MINUTES,
                     "how": "POST the file bytes to upload_url (for example requests.post(url, data=open(path, 'rb').read())). "
                     "The response says the new version and what Relay's change check found.",
@@ -263,7 +269,7 @@ def build_mcp(app_state) -> FastMCP:
                 raise ToolError("content_base64 is not valid base64.") from None
             if len(data) > MAX_INLINE_BYTES:
                 raise ToolError("content_base64 is over 512 KB; leave it out and use the upload_url instead.")
-            return filelinks.save(app_state, db, a, project_id, name, based_on_version, reason, data)
+            return filelinks.save(app_state, db, a, project_id, name, based_on_version, reason, data, replaces)
 
         return run(fn)
 

@@ -116,11 +116,13 @@ def navigation(db, actor: svc.Actor, project_id: Any) -> dict:
         at = last_ai.get(svc._uuid(m["user_id"]))
         people.append(m | {"initials": initials(m["name"]), "editing": editing.get(m["name"]), "ai_read_at": svc._iso(at) if at else None})
     drafts = db.scalars(select(LogItem).where(LogItem.project_id == project.id, LogItem.status == "draft")).all()
+    ai_saves = [f for f in files if f["uploaded_via"] == "connector" and f["version"] > 1 and not f["agreed_by"]]
     return {
         "files": files,
         "people": people,
-        "waiting": len(drafts),
-        "waiting_on_you": sum(1 for d in drafts if d.author_id != actor.user.id),
+        "waiting": len(drafts) + len(ai_saves),
+        "waiting_on_you": sum(1 for d in drafts if d.author_id != actor.user.id)
+        + sum(1 for f in ai_saves if f["uploaded_by_id"] != str(actor.user.id)),
         "open_questions": db.scalar(
             select(func.count()).select_from(LogItem).where(LogItem.project_id == project.id, LogItem.kind == "open_item", LogItem.status == "open")
         ),
@@ -154,6 +156,20 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
                 items[ref_id] = None
         return items[ref_id]
 
+    discussion: dict = {}
+    for n in db.scalars(select(LogItem).where(LogItem.project_id == project.id, LogItem.kind == "note")).all():
+        about = (n.source or {}).get("about")
+        if about:
+            k = (about.get("artifact_id"), about.get("version"))
+            discussion[k] = discussion.get(k, 0) + 1
+    replaced_by: dict[str, dict] = {}
+    for v, a in db.execute(
+        select(ArtifactVersion, Artifact).join(Artifact, Artifact.id == ArtifactVersion.artifact_id)
+        .where(ArtifactVersion.project_id == project.id, ArtifactVersion.review.is_not(None))
+    ).all():
+        for x in (v.review or {}).get("replaces") or []:
+            replaced_by[x] = {"name": a.name, "version": v.version, "agreed": bool((v.review or {}).get("agreed"))}
+
     for e in events:
         base = {"at": e.at, "seq": e.seq, "who": who(name_of(e.actor_id), e.via)}
         t = e.type
@@ -167,8 +183,17 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
                 entries.append(base | {"type": "line", "text": e.summary})
                 continue
             changes = _changes(ver)
+            rv = ver.review or {}
+            agreed = [a["name"] for a in rv.get("agreed") or []]
+            reps = [r for r in (item(x) for x in rv.get("replaces") or []) if r is not None]
             entries.append(base | {
                 "type": "version",
+                "via": ver.uploaded_via,
+                "agreed": agreed,
+                "can_agree": (ver.uploaded_via == "connector" and ver.uploaded_by != actor.user.id
+                              and actor.user.display_name not in agreed and role in ("owner", "editor")),
+                "replaces": [{"number": r.number, "status": r.status, "text": r.text} for r in reps],
+                "discussion": discussion.get((str(art.id), ver.version), 0),
                 "artifact_id": str(art.id),
                 "name": art.name,
                 "version": ver.version,
@@ -206,6 +231,9 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
                     "reason": it.reason,
                     "item_revision": it.item_revision,
                     "mine": it.author_id == actor.user.id,
+                    "replaced_by": replaced_by.get(str(it.id)),
+                    "about": (it.source or {}).get("about"),
+                    "review_reason": it.review_reason,
                 })
         elif e.ref_type == "log_item":
             it = item(e.ref_id)
@@ -213,7 +241,9 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
             verb = t.rsplit(".", 1)[-1]
             verbs = {"accepted": "agreed to", "rejected": "declined", "resolved": "closed", "open": "reopened"}
             is_check = it is not None and it.kind == "open_item" and (it.source or {}).get("check")
-            if it is not None and not is_check and verb in verbs:
+            if it is not None and verb == "rejected" and (it.review_reason or "").startswith("Replaced by"):
+                entries.append(base | {"type": "line", "text": f"set aside {label} #{it.number}: {it.review_reason[0].lower()}{it.review_reason[1:]}", "prefix_who": True})
+            elif it is not None and not is_check and verb in verbs:
                 entries.append(base | {"type": "line", "text": f"{verbs[verb]} {label} #{it.number}", "prefix_who": True})
             else:  # the stored summary already names the person
                 entries.append(base | {"type": "line", "text": e.summary, "prefix_who": False})

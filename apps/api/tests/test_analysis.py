@@ -47,7 +47,7 @@ def test_model_v2_upload_flags_stale_deck_and_writeup(team, files):
 
     # The other person's AI sees it in the brief without anyone forwarding anything.
     brief = alice.get(f"/v1/projects/{pid}/context").json()["brief_markdown"]
-    assert "Model.xlsx v2, uploaded by Bob" in brief
+    assert "Model.xlsx v2, saved by Bob" in brief
     assert "still says $62 (now $51)" in brief
 
     detail = alice.get(f"/v1/projects/{pid}/files/{r2.json()['artifact_id']}/analysis").json()

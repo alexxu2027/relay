@@ -171,6 +171,8 @@ class ArtifactVersion(Base):
     analysis_status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|done|failed|skipped
     analysis: Mapped[dict | None] = mapped_column(JSONB)
     analysis_error: Mapped[str | None] = mapped_column(Text)
+    # {"agreed": [{"user_id", "name", "at"}], "replaces": [log item ids]}; None = nothing recorded
+    review: Mapped[dict | None] = mapped_column(JSONB)
     __table_args__ = (
         ForeignKeyConstraint(
             ["project_id", "artifact_id"], ["artifacts.project_id", "artifacts.id"], ondelete="CASCADE"

@@ -538,11 +538,13 @@ def _version_dict(db: Session, art: Artifact, ver: ArtifactVersion) -> dict:
         "sha256": ver.sha256,
         "size": ver.size,
         "uploaded_by": db.get(User, ver.uploaded_by).display_name,
+        "uploaded_by_id": str(ver.uploaded_by),
         "uploaded_via": ver.uploaded_via,
         "uploaded_at": _iso(ver.created_at),
         "note": ver.note,
         "analysis_status": ver.analysis_status,
         "analysis_summary": (ver.analysis or {}).get("summary"),
+        "agreed_by": [a["name"] for a in (ver.review or {}).get("agreed") or []],
     }
 
 
@@ -796,6 +798,74 @@ def stale_places(db: Session, project: Project, item: LogItem) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- agree or discuss on saves
+
+
+def ai_label(name: str, via: str) -> str:
+    return f"{name}'s AI" if via == "connector" else name
+
+
+def replaceable_items(db: Session, project: Project, numbers: list[int] | None) -> list[LogItem]:
+    """The log items a save says it replaces, by number. Checked before anything is saved."""
+    out = []
+    for n in dict.fromkeys(numbers or []):
+        it = db.scalar(select(LogItem).where(LogItem.project_id == project.id, LogItem.number == int(n)))
+        if it is None or it.kind == "note":
+            raise Invalid(f"#{n} is not a decision, finding or question in this project.")
+        out.append(it)
+    return out
+
+
+def mark_replaces(db: Session, ver: ArtifactVersion, items: list[LogItem]) -> None:
+    if items:
+        ver.review = dict(ver.review or {}) | {"replaces": [str(i.id) for i in items]}
+
+
+def agree_version(db: Session, actor: Actor, project_id: Any, artifact_id: Any, version: int) -> dict:
+    """A person agrees with a saved version (usually a teammate's AI save). Agreeing also
+    declines the drafts the save said it replaces, since a person has now chosen the new one."""
+    project, _ = _membership(db, actor, project_id, "review", lock=True)
+    art = _artifact(db, project, artifact_id)
+    ver = db.scalar(
+        select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == int(version)).with_for_update()
+    )
+    if ver is None:
+        raise NotFound("Version not found.")
+    if ver.uploaded_by == actor.user.id:
+        raise Forbidden("You saved this version (or your AI did for you); your teammates agree or discuss it.")
+    rv = dict(ver.review or {})
+    agreed = list(rv.get("agreed") or [])
+    if any(a.get("user_id") == str(actor.user.id) for a in agreed):
+        return {"artifact_id": str(art.id), "version": ver.version, "agreed": [a["name"] for a in agreed]}
+    agreed.append({"user_id": str(actor.user.id), "name": actor.user.display_name, "at": _iso(utcnow())})
+    ver.review = rv | {"agreed": agreed}
+    _bump(db, project, actor, "artifact.version.agreed", "artifact", art.id, f"{actor.user.display_name} agreed with {art.name} v{ver.version}")
+    for item_id in rv.get("replaces") or []:
+        it = db.scalar(select(LogItem).where(LogItem.project_id == project.id, LogItem.id == _uuid(item_id)).with_for_update())
+        if it is None or it.status != "draft":
+            continue
+        it.status = "rejected"
+        it.item_revision += 1
+        it.review_reason = f"Replaced by {art.name} v{ver.version}"
+        it.reviewed_by = actor.user.id
+        it.updated_at = utcnow()
+        it.project_revision = _bump(
+            db, project, actor, f"{it.kind}.rejected", "log_item", it.id, f"#{it.number} set aside: replaced by {art.name} v{ver.version}"
+        )
+        db.add(LogItemHistory(project_id=project.id, item_id=it.id, item_revision=it.item_revision, status="rejected", text=it.text, changed_by=actor.user.id, note=it.review_reason))
+    db.flush()
+    return {"artifact_id": str(art.id), "version": ver.version, "agreed": [a["name"] for a in agreed]}
+
+
+def version_about(db: Session, project: Project, artifact_id: Any, version: Any) -> dict:
+    """The source stored on a note that discusses a version."""
+    art = _artifact(db, project, artifact_id)
+    ver = db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == int(version)))
+    if ver is None:
+        raise NotFound("Version not found.")
+    return {"about": {"artifact_id": str(art.id), "version": ver.version, "name": art.name}}
+
+
 def list_log(db: Session, actor: Actor, project_id: Any, statuses: set[str] | None = None) -> list[dict]:
     project, _ = _membership(db, actor, project_id, "read")
     q = select(LogItem).where(LogItem.project_id == project.id).order_by(LogItem.number)
@@ -819,7 +889,8 @@ def _files(db: Session, project: Project) -> list[dict]:
         editing = None
         if claim is not None and claim.expires_at > now:
             editing = {"by": db.get(User, claim.user_id).display_name, "since": _iso(claim.since)}
-        out.append(_version_dict(db, art, ver) | {"current_version": art.current_version, "editing": editing})
+        out.append(_version_dict(db, art, ver) | {"current_version": art.current_version, "editing": editing,
+                                                   "replaces": list((ver.review or {}).get("replaces") or [])})
     return out
 
 
@@ -897,14 +968,27 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         who = db.get(User, it.author_id).display_name
         tag = " [PROVISIONAL - not accepted]" if it.status == "draft" else ""
         why = f" Reason: {it.reason}" if it.reason else ""
-        return f"- #{it.number}{tag} {it.text}{why} ({who}{' via AI connector' if it.via == 'connector' else ''})"
+        rep = f" [{replaced_by[str(it.id)]} says it replaces this; not yet agreed]" if str(it.id) in replaced_by else ""
+        return f"- #{it.number}{tag} {it.text}{why} ({who}{' via AI connector' if it.via == 'connector' else ''}){rep}"
 
     md = [f"# {project.name}", f"Project revision {project.revision}, as of {as_of}.", "", "## Files (current versions)"]
-    md += [
-        f"- {f['name']} v{f['version']}, uploaded by {f['uploaded_by']} at {f['uploaded_at']}"
-        + (f" (being edited by {f['editing']['by']})" if f["editing"] else "")
-        for f in files
-    ] or ["- (no files yet)"]
+    replaced_by = {r: f"{f['name']} v{f['version']}" for f in files if f["uploaded_via"] == "connector" and not f["agreed_by"] for r in f.get("replaces") or []}
+
+    def file_line(f: dict) -> str:
+        out = f"- {f['name']} v{f['version']}, saved by {ai_label(f['uploaded_by'], f['uploaded_via'])} at {f['uploaded_at']}"
+        if f["version"] > 1 and f["note"]:
+            out += f'. Why: "{f["note"]}"'
+        if f["uploaded_via"] == "connector" and f["version"] > 1:
+            out += f". Agreed by {', '.join(f['agreed_by'])}" if f["agreed_by"] else ". No teammate has agreed yet"
+            reps = [db.get(LogItem, _uuid(r)) for r in f.get("replaces") or []]
+            nums = [f"#{r.number}" for r in reps if r is not None]
+            if nums:
+                out += f". Says it replaces {', '.join(nums)}"
+        if f["editing"]:
+            out += f" (being edited by {f['editing']['by']})"
+        return out
+
+    md += [file_line(f) for f in files] or ["- (no files yet)"]
     for title, pred in (
         ("Accepted decisions", lambda i: i.kind == "decision" and i.status == "accepted"),
         ("Accepted findings", lambda i: i.kind == "finding" and i.status == "accepted"),

@@ -82,6 +82,11 @@
     .wb-body-in, .wb-head, .wb-compose { padding-left:16px; padding-right:16px; }
     .wb-flash { margin-left:16px; margin-right:16px; }
   }
+.wb-agree { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px }
+.wb-agree form { margin:0 }
+.wb-discuss > summary { list-style:none; display:inline-block; cursor:pointer }
+.wb-discuss > summary::-webkit-details-marker { display:none }
+.wb-discuss[open] { flex-basis:100% }
 </style>
 {% endblock %}
 
@@ -214,6 +219,26 @@
               {% if e.note %}<div class="wb-why"><strong>Why:</strong> {{ e.note }}</div>
               {% elif e.version > 1 %}<p class="muted" style="margin-top:8px">No reason given.</p>{% endif %}
               {% if e.failed %}<p class="muted">Relay couldn't read this file's contents, so it couldn't compare it.</p>{% endif %}
+              {% if e.replaces %}<p class="muted" style="margin-top:8px">Says it replaces {% for r in e.replaces %}#{{ r.number }}{% if r.status == "rejected" %} (set aside){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}.{% if not e.agreed %} Agreeing sets {{ "it" if e.replaces|length == 1 else "them" }} aside.{% endif %}</p>{% endif %}
+              {% if e.via == "connector" and e.version > 1 %}
+              <div class="wb-agree">
+                {% if e.agreed %}<span class="pill green">agreed by {{ e.agreed | join(", ") }}</span>
+                {% elif not e.can_agree %}<span class="pill blue">waiting on teammates</span>{% endif %}
+                {% if e.can_agree %}
+                <form method="post" action="/p/{{ state.project_id }}/files/{{ e.artifact_id }}/v/{{ e.version }}/agree">
+                  <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn pri" type="submit">Agree</button>
+                </form>{% endif %}
+                {% if timeline.can_write %}
+                <details class="wb-discuss"><summary class="btn">Discuss{% if e.discussion %} ({{ e.discussion }}){% endif %}</summary>
+                  <form method="post" action="/p/{{ state.project_id }}/post" style="display:flex; gap:8px; margin-top:8px">
+                    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="about_file" value="{{ e.artifact_id }}"><input type="hidden" name="about_version" value="{{ e.version }}">
+                    <input name="text" required maxlength="5000" placeholder="What do you think of this change?" aria-label="Reply about {{ e.name }} v{{ e.version }}" style="flex:1; min-width:0">
+                    <button class="btn" type="submit">Post</button>
+                  </form>
+                </details>
+                {% elif e.discussion %}<span class="muted">{{ e.discussion }} repl{{ "y" if e.discussion == 1 else "ies" }}</span>{% endif %}
+              </div>
+              {% endif %}
             </div>
           </div></div>
 
@@ -233,20 +258,23 @@
           {% elif e.type == "item" %}
           <div class="wb-ev">{{ avatar(e.who) }}<div style="flex:1; min-width:0">
             {% if e.kind == "note" %}
-              <div><span class="who">{{ e.who.label }}</span> <span class="muted">{{ e.at_iso | clock }}</span></div>
+              <div><span class="who">{{ e.who.label }}</span> <span class="muted">{% if e.about %}on <a href="/p/{{ state.project_id }}?file={{ e.about.artifact_id }}">{{ e.about.name }} v{{ e.about.version }}</a> · {% endif %}{{ e.at_iso | clock }}</span></div>
               <p style="white-space:pre-wrap">{{ e.text }}</p>
             {% else %}
               <div><span class="who">{{ e.who.label }}</span> <span class="muted">{% if e.kind == "decision" %}proposed a decision{% elif e.kind == "finding" %}{% if e.status == "draft" %}drafted{% else %}recorded{% endif %} a finding{% else %}asked a question{% endif %} · {{ e.at_iso | clock }}</span></div>
               <div class="card">
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:4px">
                   <span class="muted">{{ e.kind | replace("open_item", "question") | capitalize }} #{{ e.number }}</span>
-                  {% if e.status == "draft" %}<span class="pill blue">{% if e.mine %}waiting on teammates{% else %}waiting on you{% endif %}</span>
+                  {% if e.status == "draft" and e.replaced_by %}<span class="pill amber">challenged by {{ e.replaced_by.name }} v{{ e.replaced_by.version }}</span>
+                  {% elif e.status == "draft" %}<span class="pill blue">{% if e.mine %}waiting on teammates{% else %}waiting on you{% endif %}</span>
                   {% elif e.status in ("accepted", "resolved") %}<span class="pill green">{{ "agreed" if e.status == "accepted" else "closed" }}</span>
                   {% elif e.status == "rejected" %}<span class="pill grey">declined</span>
                   {% else %}<span class="pill amber">open</span>{% endif %}
                 </div>
                 <div>{{ e.text }}</div>
                 {% if e.reason %}<div class="wb-why"><strong>Why:</strong> {{ e.reason }}</div>{% endif %}
+                {% if e.status == "draft" and e.replaced_by %}<p class="muted" style="margin-top:8px">{{ e.replaced_by.name }} v{{ e.replaced_by.version }} says it replaces this. Agreeing with that version sets this aside; or agree with this one instead.</p>{% endif %}
+                {% if e.status == "rejected" and e.review_reason %}<p class="muted" style="margin-top:8px">{{ e.review_reason }}.</p>{% endif %}
                 {% if e.status == "draft" %}<div style="margin-top:10px">{{ review_buttons(e.item_id, e.item_revision, timeline.can_write) }}</div>{% endif %}
               </div>
             {% endif %}

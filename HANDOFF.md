@@ -159,6 +159,14 @@ with real Claude is next (`docs/file-experiment.md`).
 - **Fixed: the check missed documents that lag several versions.** A model upload used to compare only with the previous version. Now (`analysis._earlier_values`) it looks for any earlier value of a changed cell (up to 20 versions back), so a deck still quoting v1 is caught when v3 lands. A value that comes back (420, 365, 420) counts as current. Document uploads use the same rule.
 - **Older checklists are replaced, not left wrong.** When a new model check runs, open checklists for that model close with "replaced by #N" (or "nothing left to update"). Ticks don't carry over on purpose: a tick meant "changed to the number current then", which may itself be out of date.
 
+## 2026-12-10: Step 2: agree or discuss on AI saves; the "why" reaches other AIs
+
+- **Agree:** a saved version from someone's AI shows Agree (for teammates, not the person whose AI saved it, and never for an AI token) and "waiting on teammates" until then. `services.agree_version`, route `POST /p/{id}/files/{artifact}/v/{n}/agree`, stored in the new `artifact_versions.review` JSON column (migration `c3f8a1d6e2b9`). AI saves count in "waiting on you".
+- **Discuss:** a Discuss box on the card posts a note about that version (`source.about`); it shows in the timeline as "on Model.xlsx v3" and in the brief like any note.
+- **Replaces:** `save_file` takes `replaces: [item numbers]`, checked before anything is saved. The draft shows "challenged by Model.xlsx v3". When a teammate agrees with the save, those drafts are set aside (rejected, reason "Replaced by Model.xlsx v3"), because a person chose the new version.
+- **The why reaches other AIs:** the brief's file lines now read `Model.xlsx v3, saved by Bob's AI at ... Why: "..." No teammate has agreed yet. Says it replaces #3`, and replaced drafts carry a note. ("uploaded by" became "saved by".)
+- 284 tests pass (5 new in `test_connector.py`), plus 25 in the connection-test experiment.
+
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).
