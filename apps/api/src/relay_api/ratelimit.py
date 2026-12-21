@@ -116,9 +116,11 @@ class LoginGuard:
 def client_ip(scope_client, headers, trust_proxy: bool) -> str:
     if trust_proxy:
         fwd = headers.get("x-forwarded-for", "")
-        first = fwd.split(",")[0].strip()
-        if first and len(first) <= 64 and re.fullmatch(r"[0-9A-Fa-f:.]+", first):
-            return first
+        # The proxy adds the address it saw at the end; anything before that came from the visitor
+        # and can be made up. This assumes exactly one proxy in front of the app.
+        last = fwd.split(",")[-1].strip()
+        if last and len(last) <= 64 and re.fullmatch(r"[0-9A-Fa-f:.]+", last):
+            return last
     return scope_client[0] if scope_client else "unknown"
 
 

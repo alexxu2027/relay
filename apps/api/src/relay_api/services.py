@@ -13,8 +13,11 @@ from typing import Any
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
+from relay_artifacts.safety import has_invisible
+
 from . import security
 from .errors import PROJECT_NOT_FOUND, Conflict, Forbidden, Invalid, NotFound, QuotaExceeded, TooLarge, TooMany, Unauthorized
+from .guard import one_line
 from .models import (
     Artifact,
     ArtifactVersion,
@@ -66,6 +69,20 @@ def _iso(dt: datetime | None) -> str | None:
 
 
 # ---------------------------------------------------------------- accounts
+
+
+def check_signup_allowed(db: Session, invite: str | None) -> None:
+    """With RELAY_SIGNUP=invite, only someone holding a live invite may create an account. The
+    very first account is exempt, or nobody could start."""
+    if db.scalar(select(User.id).limit(1)) is None:
+        return
+    for preview in (invite_preview, workspace_invite_preview):
+        try:
+            preview(db, invite or "")
+            return
+        except NotFound:
+            pass
+    raise Forbidden("New accounts here need an invite. Open the invite link a teammate sent you, then sign up from there.")
 
 
 def signup(db: Session, email: str, password: str, display_name: str) -> User:
@@ -415,12 +432,12 @@ def accept_invite(db: Session, actor: Actor, raw_token: str) -> dict:
 # ---------------------------------------------------------------- files
 
 
-_BAD_NAME = re.compile(r'[\x00-\x1f<>:"/\\|?*]')
+_BAD_NAME = re.compile(r'[\x00-\x1f<>:"/\\|?*]')  # invisible characters are refused too, below
 
 
 def clean_filename(name: str) -> str:
     name = (name or "").replace("\\", "/").split("/")[-1].strip()
-    if not name or name in {".", ".."} or len(name) > 255 or _BAD_NAME.search(name):
+    if not name or name in {".", ".."} or len(name) > 255 or _BAD_NAME.search(name) or has_invisible(name):
         raise Invalid("File name is not allowed.")
     if name.startswith("~$"):
         raise Invalid("Office lock files (~$...) are not project files.")
@@ -551,6 +568,7 @@ def _version_dict(db: Session, art: Artifact, ver: ArtifactVersion) -> dict:
         "note": ver.note,
         "analysis_status": ver.analysis_status,
         "analysis_summary": (ver.analysis or {}).get("summary"),
+        "ai_text": (ver.analysis or {}).get("ai_text") or [],
         "agreed_by": [a["name"] for a in (ver.review or {}).get("agreed") or []],
         "agreed_through_ai": [a["name"] for a in (ver.review or {}).get("agreed") or [] if a.get("via") == "connector"],
         "confirmed_by_saver": bool((ver.review or {}).get("own")),
@@ -1150,7 +1168,7 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         "files": files,
         "items": [_item_dict(db, i) | _open_places(db, project, i) for i in items],
         "recent_changes": ev,
-        "brief_markdown": "\n".join(md),
+        "brief_markdown": "\n".join(one_line(m) for m in md),
     }
 
 

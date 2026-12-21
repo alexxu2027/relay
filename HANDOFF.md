@@ -197,6 +197,14 @@ with real Claude is next (`docs/file-experiment.md`).
   - A refused save now hands back the newer file (up to 512 KB) as a second text part of the refusal (`{"latest": {file, version, reason_given, content_base64}}`), so the AI redoes its edit without calling open_file again. Larger files still get the old message pointing to open_file. W2 steps 6 to 5.
   - Scorecard distance 3 to 0: every score is on its target. 294 tests pass.
 
+## 2026-12-21: Security pass (334 tests)
+
+- **Prompt-injection guard** (ADR 0025): `relay_api/guard.py` and `relay_artifacts/safety.py`.
+- **Fixed:** the Connect page showed an app's first registered address instead of the one receiving access; notes with line breaks could forge sections of the AI brief; the rate limiter trusted a made-up `X-Forwarded-For` entry; request bodies had no overall size limit; Office files had no unpacked-size or XML-entity limit. The Connect page also now says what write access really allows.
+- **Added:** Content-Security-Policy and no framing on pages, HSTS and hidden API docs on https, `RELAY_SIGNUP=invite`.
+- Tests: `test_guard.py`, `test_safety.py`. Still open: ISSUES S1 to S6.
+- Tailscale is installed on the desktop but signed out; Alex will sign in later. Next: Funnel and a start script that sets `RELAY_SIGNUP=invite` and a fixed `RELAY_LINK_SECRET`.
+
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).

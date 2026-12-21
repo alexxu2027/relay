@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import secrets
 import time
 import uuid
 
@@ -27,12 +28,57 @@ def _envelope(status: int, code: str, message: str, request: Request, details: d
     )
 
 
+def _docs(settings: Settings) -> dict:
+    """The API docs page loads scripts from another site, so it is only served locally."""
+    if settings.base_url.startswith("https://"):
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {"docs_url": "/v1/docs", "redoc_url": None, "openapi_url": "/v1/openapi.json"}
+
+
+def _csp(request: Request) -> str:
+    """Only Relay's own scripts run, and no other site can frame a page (so nobody can trick a
+    person into clicking Allow). The consent form has no form-action rule because browsers apply
+    it to the redirect back to the AI app as well."""
+    rules = ["default-src 'self'", f"script-src 'nonce-{request.state.csp_nonce}'", "style-src 'self' 'unsafe-inline'",
+             "img-src 'self' data:", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'"]
+    if request.url.path != "/oauth/consent":
+        rules.append("form-action 'self'")
+    return "; ".join(rules)
+
+
+class BodyLimit:
+    """Stop reading a request that is larger than any allowed upload. Form parsing would
+    otherwise write the whole thing to disk before the upload size check sees it."""
+
+    def __init__(self, app, limit: int):
+        self.app, self.limit = app, limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        length = dict(scope["headers"]).get(b"content-length", b"")
+        if length.isdigit() and int(length) > self.limit:
+            rid = uuid.uuid4().hex[:16]
+            body = {"code": "too_large", "message": "This request is larger than Relay accepts.", "request_id": rid, "details": {}}
+            return await JSONResponse(body, status_code=413)(scope, receive, send)
+        seen = 0
+
+        async def limited():
+            nonlocal seen
+            msg = await receive()
+            seen += len(msg.get("body", b""))
+            return {"type": "http.disconnect"} if seen > self.limit else msg  # no length was declared
+
+        await self.app(scope, limited, send)
+
+
 def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
     settings = settings or load_settings()
     engine = engine or make_engine(settings.database_url)
     factory = make_sessionmaker(engine)
 
-    app = FastAPI(title="Relay", version="0.1.0", docs_url="/v1/docs", openapi_url="/v1/openapi.json")
+    app = FastAPI(title="Relay", version="0.1.0", **_docs(settings))
+    app.add_middleware(BodyLimit, limit=settings.max_upload_bytes + 1024 * 1024)
     app.state.settings = settings
     from .monitoring import Stats, configure_logging, log_request
 
@@ -82,6 +128,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     @app.middleware("http")
     async def request_id(request: Request, call_next):
         request.state.request_id = uuid.uuid4().hex[:16]
+        request.state.csp_nonce = secrets.token_urlsafe(16)
         started = time.perf_counter()
         try:
             response = await call_next(request)
@@ -94,6 +141,11 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         response.headers["X-Request-Id"] = request.state.request_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        if settings.base_url.startswith("https://"):
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        if response.headers.get("content-type", "").startswith("text/html") and request.url.path != "/v1/docs":
+            response.headers["Content-Security-Policy"] = _csp(request)
         return response
 
     @app.exception_handler(AppError)

@@ -219,6 +219,7 @@
               {% if e.note %}<div class="wb-why"><strong>Why:</strong> {{ e.note }}</div>
               {% elif e.version > 1 %}<p class="muted" style="margin-top:8px">No reason given.</p>{% endif %}
               {% if e.failed %}<p class="muted">Relay couldn't read this file's contents, so it couldn't compare it.</p>{% endif %}
+              {% if e.ai_text %}<p style="margin-top:8px; font-size:13px"><strong>Has text that seems written to steer an AI</strong> ({{ e.ai_text | map(attribute="where") | join(", ") }}). Look at it before you agree.</p>{% endif %}
               {% if e.replaces %}<p class="muted" style="margin-top:8px">Says it replaces {% for r in e.replaces %}#{{ r.number }}{% if r.status == "rejected" %} (set aside){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}.{% if not e.agreed %} Agreeing sets {{ "it" if e.replaces|length == 1 else "them" }} aside.{% endif %}</p>{% endif %}
               {% if e.via == "connector" and e.version > 1 %}
               <div class="wb-agree">
@@ -447,7 +448,7 @@
           <p class="muted">Paste this into any AI chat. Drafts are left out.
           {% for r in receipts %}<br>Last read by {{ r.who }} {{ r.via | source }}: {{ r.at | when }}{% endfor %}</p>
           <textarea id="brief" readonly rows="10" class="mono" style="font-size:12px">{{ brief }}</textarea>
-          <p><button class="btn" type="button" onclick="navigator.clipboard.writeText(document.getElementById('brief').value).then(()=>{this.textContent='Copied'})">Copy brief</button></p>
+          <p><button class="btn" type="button" id="copy-brief">Copy brief</button></p>
         </div>
       </div>
       {% endif %}
@@ -462,6 +463,8 @@
           {% if inspector.editing %}<span class="pill green">{{ inspector.editing.by }} editing</span>{% endif %}
         </div>
         <p class="muted" style="margin:4px 0 0">Version {{ f.version }} · {{ f.who.label }} · {{ f.uploaded_at | when }}</p>
+        {% if f.ai_text %}<div style="margin-top:10px; font-size:13px" role="note"><strong>This file has text that seems written to steer an AI.</strong> Check it before you ask an AI to work on this file.
+          <ul style="margin:6px 0 0; padding-left:18px">{% for t in f.ai_text %}<li>{{ t.where }}: "{{ t.text }}"</li>{% endfor %}</ul></div>{% endif %}
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px">
           <a class="btn" href="/p/{{ state.project_id }}/files/{{ f.artifact_id }}/download">Download</a>
           {% if can_write %}
@@ -529,7 +532,10 @@
 {% endblock %}
 
 {% block scripts %}
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
+document.addEventListener("click", (e) => {
+  if (e.target.id === "copy-brief") navigator.clipboard.writeText(document.getElementById("brief").value).then(() => { e.target.textContent = "Copied"; });
+});
 // Live updates: when anything changes in the project, refresh the three panes in place.
 (function () {
   const url = "/p/{{ state.project_id }}/live";

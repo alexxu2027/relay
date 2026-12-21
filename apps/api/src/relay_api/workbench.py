@@ -204,6 +204,7 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
                 "changes": changes[:MAX_CHANGES_SHOWN],
                 "more_changes": max(0, len(changes) - MAX_CHANGES_SHOWN),
                 "summary": (ver.analysis or {}).get("summary"),
+                "ai_text": (ver.analysis or {}).get("ai_text") or [],
                 "failed": ver.analysis_status == "failed",
             })
         elif t.endswith(".created") and e.ref_type == "log_item":

@@ -50,7 +50,7 @@
   {% block content %}{% endblock %}
 </main>
 {% endblock %}
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
   // Show times in the viewer's own time zone. Without this script they stay readable in UTC.
   window.relayTimes = function (root) {
     const today = new Date().toDateString();

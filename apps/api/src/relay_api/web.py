@@ -113,7 +113,7 @@ def _back(url: str, msg: str | None = None, err: str | None = None) -> RedirectR
 
 
 def _safe_next(nxt: str | None) -> str:
-    return nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") else "/"
+    return nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt else "/"
 
 
 # ---------------------------------------------------------------- auth pages
@@ -158,6 +158,10 @@ def signup_post(
 ):
     try:
         _check_csrf(request, csrf)
+        if request.app.state.settings.signup == "invite":
+            # An invite page sends people here with next=/invite/<token>.
+            kind, _, token = _safe_next(next).lstrip("/").partition("/")
+            svc.check_signup_allowed(db, token if kind in ("invite", "workspace-invite") else None)
         svc.signup(db, email, password, display_name)
         db.flush()
         return _start_session(request, db, email, password, next)
@@ -580,12 +584,14 @@ def consent_page(request: Request, req: str = "", db: Session = DB):
     if actor is None:
         return RedirectResponse(f"/login?next={quote('/oauth/consent?req=' + req)}", status_code=303)
     try:
-        _, client = oauth.pending_request(db, req)
+        pending, client = oauth.pending_request(db, req)
     except AppError as e:
         return _render(request, "error.html", {"user": actor.user, "message": e.message}, status=404)
     from urllib.parse import urlparse
 
-    redirect = (client.get("redirect_uris") or [""])[0]
+    # The address this request will really send access to. A client can register several, so
+    # showing the first one would let a bad app display claude.ai and send the code elsewhere.
+    redirect = pending.params["redirect_uri"]
     return _render(
         request,
         "consent.html",

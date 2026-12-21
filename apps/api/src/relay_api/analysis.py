@@ -24,6 +24,8 @@ from sqlalchemy.orm import Session
 
 from relay_artifacts import diff_workbooks, extract_document, extract_workbook, find_stale_references
 
+from relay_artifacts.safety import scan_file
+
 from . import services as svc
 from .models import Artifact, ArtifactVersion, LogItem, LogItemHistory, Project
 
@@ -294,6 +296,17 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
                 )
 
 
+def _ai_text(storage, art: Artifact, ver: ArtifactVersion) -> list[dict]:
+    """Text in the file that seems aimed at an AI. Runs apart from the change check, so a file
+    that check can't handle still gets looked at."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="relay-") as d:
+            return scan_file(_materialize(storage, ver, art.name, Path(d)))
+    except Exception as exc:
+        log.warning("could not scan %s v%s: %s", art.name, ver.version, type(exc).__name__)
+        return []
+
+
 def run_after_upload(storage):
     """Builds the hook the API and web upload handlers call, in the same transaction."""
     def hook(db: Session, actor: svc.Actor, project_id: Any, result: dict) -> dict:
@@ -307,7 +320,10 @@ def run_after_upload(storage):
             ver.analysis_status = "failed"
             ver.analysis_error = f"{type(exc).__name__}: could not read this file's contents."
             log.warning("analysis failed for %s v%s: %s", art.name, ver.version, type(exc).__name__)
+        found = _ai_text(storage, art, ver)
+        if found:
+            ver.analysis = (ver.analysis or {}) | {"ai_text": found}
         db.flush()
-        return result | {"analysis_status": ver.analysis_status, "analysis_summary": (ver.analysis or {}).get("summary")}
+        return result | {"ai_text": found, "analysis_status": ver.analysis_status, "analysis_summary": (ver.analysis or {}).get("summary")}
 
     return hook

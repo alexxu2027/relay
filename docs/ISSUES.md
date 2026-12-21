@@ -24,6 +24,15 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 - **D4. Can people accept their own AI's drafts?** Decided 2026-12-11: yes. Since step 2 the code only lets a teammate agree with an AI save; built the same day: you can Confirm your own AI's save. It shows as "you confirmed your AI's save", still waits for a teammate, and doesn't set aside anyone's drafts; a version you uploaded yourself still needs a teammate.
 - **D5. Agree with a teammate's save from chat?** Raised 2026-12-11 by the scorecard: the last page trip in the main loop is the Agree click. The PRD (spec 03) says "Only human UI reviewer can accept authoritative material changes in MVP", so the AI can't agree for you. Options: keep it (one trip to the page per teammate save), or allow "agree" from chat when you say so in the chat, shown as "agreed by Alex through their AI". Decided 2026-12-11: allow it. Built the same day as the `agree_with_save` tool: only after the person says so in chat, needs a write connection, and is always shown as "through their AI". This relaxes the PRD rule above for the MVP.
 
+## Security work still open (2026-12-21)
+
+- **S1.** No email check at sign-up and no password reset. Needs an email service.
+- **S2.** No two-step sign-in.
+- **S3.** No automatic check for vulnerable dependencies. A one-off `pip-audit` on 2026-12-21 found none.
+- **S4.** Files are parsed inside the app itself. Size and entity limits are in place, but a parser bug would run with the app's access.
+- **S5.** The injection guard has not been tried against a real AI.
+- **S6.** `RELAY_SIGNUP` defaults to `open`. The Tailscale start script must set it to `invite`.
+
 ## Known limits (accepted)
 
 - **L1.** The tunnel URL changes every session, so testers re-add the connector each time.

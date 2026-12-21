@@ -104,7 +104,7 @@ def test_classify(method, path, kind):
 
 
 def test_forwarded_for_only_when_trusted():
-    h = {"x-forwarded-for": "203.0.113.9, 10.0.0.2"}
+    h = {"x-forwarded-for": "198.51.100.7, 203.0.113.9"}
     assert client_ip(("10.0.0.1", 1), h, trust_proxy=False) == "10.0.0.1"
     assert client_ip(("10.0.0.1", 1), h, trust_proxy=True) == "203.0.113.9"
     assert client_ip(("10.0.0.1", 1), {"x-forwarded-for": "<script>"}, True) == "10.0.0.1"

@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .safety import check_archive
+
 MAX_CELLS = 500_000
 MAX_BLOCKS = 50_000
 
@@ -53,6 +55,7 @@ def extract_workbook(path: str | Path) -> WorkbookCells:
     path = Path(path)
     if path.suffix.lower() not in {".xlsx", ".xlsm"}:
         raise UnsupportedFile(f"{path.name}: only .xlsx and .xlsm are supported")
+    check_archive(path)
     wb_f = load_workbook(path, data_only=False, read_only=False)  # formulas
     wb_v = load_workbook(path, data_only=True, read_only=False)  # cached values
     out = WorkbookCells()
@@ -146,6 +149,7 @@ def _text_blocks(path: Path) -> list[DocBlock]:
 def extract_document(path: str | Path) -> list[DocBlock]:
     path = Path(path)
     ext = path.suffix.lower()
+    check_archive(path)
     if ext == ".pptx":
         blocks = _pptx_blocks(path)
     elif ext == ".docx":

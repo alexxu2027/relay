@@ -8,6 +8,7 @@ All settings are environment variables. During local development they can also g
 |---|---|---|
 | `RELAY_DATABASE_URL` | local Postgres | Database connection. |
 | `RELAY_BASE_URL` | `http://127.0.0.1:8000` | Public address of the app (used in links and OAuth). |
+| `RELAY_SIGNUP` | `open` | `invite`: new accounts need a live invite link (the first account is exempt). Use it whenever Relay is on a public address. |
 | `RELAY_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS. |
 | `RELAY_MAX_UPLOAD_MB` | `20` | Largest single file upload. |
 | `RELAY_SESSION_DAYS` | `14` | How long a login lasts. |
@@ -41,7 +42,7 @@ Run it by hand with `uv run relay-admin cleanup` (add `--dry-run` to only count)
 | Setting | Default | Meaning |
 |---|---|---|
 | `RELAY_RATE_LIMITS` | `true` | `false` turns request limits and the failed-login lock off. Quotas stay on. |
-| `RELAY_TRUST_PROXY` | `false` | Set `true` behind a tunnel or load balancer, so the client's address is read from the first `X-Forwarded-For` entry. Leave `false` otherwise, or anyone could fake their address. |
+| `RELAY_TRUST_PROXY` | `false` | Set `true` behind a tunnel or load balancer, so the client's address is read from the last `X-Forwarded-For` entry (the one the proxy added). Assumes exactly one proxy. Leave `false` otherwise, or anyone could fake their address. |
 | `RELAY_PROJECT_QUOTA_MB` | `2048` | Storage per project, counting every saved version. Re-uploading an identical file is free. |
 | `RELAY_MAX_PROJECTS_PER_USER` | `50` | Projects one person can own. Projects you've joined don't count. |
 

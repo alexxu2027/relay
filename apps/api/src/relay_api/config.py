@@ -43,6 +43,14 @@ class Settings:
     max_projects_per_user: int = 50
     log_format: str = "text"
     admin_token: str = ""
+    signup: str = "open"  # or "invite"
+
+
+def _signup_mode() -> str:
+    mode = os.environ.get("RELAY_SIGNUP", "open").strip().lower()
+    if mode not in ("open", "invite"):  # a typo must not quietly leave sign-up open
+        raise ValueError("RELAY_SIGNUP must be 'open' or 'invite'.")
+    return mode
 
 
 def load_settings() -> Settings:
@@ -67,5 +75,6 @@ def load_settings() -> Settings:
         project_quota_bytes=int(os.environ.get("RELAY_PROJECT_QUOTA_MB", "2048")) * 1024 * 1024,
         max_projects_per_user=int(os.environ.get("RELAY_MAX_PROJECTS_PER_USER", "50")),
         log_format=os.environ.get("RELAY_LOG_FORMAT", "text").strip().lower(),
+        signup=_signup_mode(),
         admin_token=os.environ.get("RELAY_ADMIN_TOKEN", ""),
     )

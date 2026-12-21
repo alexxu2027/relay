@@ -58,6 +58,7 @@ class SignupIn(BaseModel):
     email: str
     password: str
     display_name: str
+    invite: str | None = None  # needed when RELAY_SIGNUP=invite
 
 
 class LoginIn(BaseModel):
@@ -67,6 +68,8 @@ class LoginIn(BaseModel):
 
 @router.post("/auth/signup", status_code=201)
 def signup(body: SignupIn, request: Request, db: Session = DB):
+    if request.app.state.settings.signup == "invite":
+        svc.check_signup_allowed(db, body.invite)
     user = svc.signup(db, body.email, body.password, body.display_name)
     return {"user_id": str(user.id), "email": user.email, "display_name": user.display_name}
 
