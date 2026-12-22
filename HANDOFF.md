@@ -252,7 +252,11 @@ Alex said go on these; the second, encrypted backup is shelved.
 
 **Separate file reader: done.** `relay_artifacts/worker.py`, `relay_api/reader.py`, ADR 0030, `tests/test_reader.py` (includes break-out attempts). Same results as before on the real Sphere files. Array formulas and data tables in spreadsheets are now read as formulas.
 
+**ChatGPT: built, not tried live.** ADR 0031, `lookup.py` (search, fetch), `attachments.py`, `save_attached_file`, sign-in details in `mcp_server.py`, `tests/test_chatgpt.py`. The live test needs Alex's ChatGPT account: `docs/chatgpt-test.md`. AI calls now run on worker threads, so a slow file no longer holds up the site.
+
 ## Next (needs people)
+
+- Alex: turn on two-step sign-in at `/account`; say which ChatGPT plan to test with; pick a mail service (or leave email off).
 
 0. Done 2026-12-10: solo test with real Claude (see above).
 1. Alex (put off to a later day on 2026-12-21): run `start-relay.ps1`, then `docs/guard-test.md` with real Claude. Tailscale and the first account are ready.

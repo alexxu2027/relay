@@ -44,6 +44,7 @@ class Settings:
     log_format: str = "text"
     admin_token: str = ""
     signup: str = "open"  # or "invite"
+    file_hosts: tuple[str, ...] = ("oaiusercontent.com", "openai.com")  # where AI apps keep files they hand over
     reader: str = "process"  # or "inline": read uploaded files inside the app, without the protection
     mail: str = "off"  # or "file" (a stand-in), or "smtp"
     mail_from: str = "Relay <relay@localhost>"
@@ -93,6 +94,7 @@ def load_settings() -> Settings:
         max_projects_per_user=int(os.environ.get("RELAY_MAX_PROJECTS_PER_USER", "50")),
         log_format=os.environ.get("RELAY_LOG_FORMAT", "text").strip().lower(),
         signup=_signup_mode(),
+        file_hosts=tuple(h.strip().lower().lstrip(".") for h in os.environ.get("RELAY_FILE_HOSTS", "oaiusercontent.com,openai.com").split(",") if h.strip()),
         reader=os.environ.get("RELAY_READER", "process").strip().lower(),
         mail=_mail_mode(),
         mail_from=os.environ.get("RELAY_MAIL_FROM", "Relay <relay@localhost>"),

@@ -56,6 +56,10 @@ While email is off, run these on the server:
 
 `RELAY_READER` is `process` (default): uploaded files are read in a separate, restricted process. `inline` reads them inside the app, without that protection.
 
+## Files handed over by an AI app
+
+`RELAY_FILE_HOSTS` (default `oaiusercontent.com,openai.com`): the only sites, with their subdomains, from which Relay downloads a file that ChatGPT passes to `save_attached_file`.
+
 ## Rate limits and quotas (S3)
 
 | Setting | Default | Meaning |

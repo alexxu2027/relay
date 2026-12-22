@@ -28,6 +28,7 @@ import time
 from typing import Any
 
 from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 
@@ -136,8 +137,12 @@ async def upload(link: str, request: Request):
     try:
         p = read("ul", link)
         data = await _body(request, app.state.settings.max_upload_bytes)
-        with app.state.transaction() as db:
-            return save(app.state, db, _actor(db, p["t"]), p["p"], p["n"], int(p["b"]), p["r"], data, p.get("x"))
+
+        def work():
+            with app.state.transaction() as db:
+                return save(app.state, db, _actor(db, p["t"]), p["p"], p["n"], int(p["b"]), p["r"], data, p.get("x"))
+
+        return await run_in_threadpool(work)  # the change check can take seconds; others keep going
     except AppError as e:
         return _error(e)
 

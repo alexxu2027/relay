@@ -923,7 +923,8 @@ def consent_post(
         return RedirectResponse("/login", status_code=303)
     try:
         _check_csrf(request, csrf)
-        url = oauth.approve(db, actor, req, project_id, allow_write) if decision == "approve" else oauth.deny(db, req)
+        iss = oauth.issuer(request.app.state.settings.base_url)
+        url = oauth.approve(db, actor, req, project_id, allow_write, iss) if decision == "approve" else oauth.deny(db, req, iss)
     except AppError as e:
         db.rollback()
         return _render(request, "error.html", {"user": actor.user, "message": e.message}, status=e.status)

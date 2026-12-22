@@ -63,7 +63,7 @@ def test_tools_tell_the_host_which_ones_change_things(app):
     import asyncio
 
     tools = {t.name: t.annotations.readOnlyHint for t in asyncio.run(app.state.mcp.list_tools())}
-    assert {n for n, r in tools.items() if not r} == {"publish_finding", "claim_editing", "mark_places_checked", "agree_with_save", "save_file"}
+    assert {n for n, r in tools.items() if not r} == {"publish_finding", "claim_editing", "mark_places_checked", "agree_with_save", "save_file", "save_attached_file"}
 
 
 def test_pages_cannot_be_framed_and_scripts_need_the_nonce(client):

@@ -511,6 +511,15 @@
             <li>Sign in to Relay and pick this project.</li>
           </ol>
           <details style="margin-top:10px">
+            <summary>Using ChatGPT instead</summary>
+            <ol style="margin:6px 0 0; padding-left:20px; line-height:1.8; font-size:13px">
+              <li>On a computer, open <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">chatgpt.com/plugins</a>, press the plus button, then Add custom MCP server.</li>
+              <li>Name it Relay, paste the address above as the server URL, and choose OAuth.</li>
+              <li>Sign in to Relay and pick this project. Then start a new chat, type @ and choose Relay.</li>
+            </ol>
+            <p class="muted" style="margin:6px 0 0">OpenAI documents this for Business, Enterprise and Edu plans. If you don't see the option, your plan doesn't have it; use the brief below instead.</p>
+          </details>
+          <details style="margin-top:10px">
             <summary>Advanced: access tokens</summary>
             <p class="muted">For the folder helper, or an AI that can't sign in. Tokens reach this project only, and are read-only unless you allow writes. AI writes always arrive as drafts.</p>
             {% if tokens %}

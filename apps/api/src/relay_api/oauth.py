@@ -29,6 +29,7 @@ from mcp.server.auth.provider import (
     TokenError,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from pydantic import AnyHttpUrl
 from sqlalchemy import select
 
 from . import security
@@ -41,6 +42,14 @@ REFRESH_DAYS = 30
 CODE_SECONDS = 300
 PENDING_SECONDS = 900
 SCOPES = ["read", "write"]
+# Asking for this is how some apps (ChatGPT) say they want to stay connected. Relay always gives
+# a refresh token, so it only has to be known, not decided on.
+KNOWN_SCOPES = [*SCOPES, "offline_access"]
+
+
+def issuer(base_url: str) -> str:
+    """Exactly as the metadata writes it; apps compare the two letter by letter (RFC 9207)."""
+    return str(AnyHttpUrl(base_url))
 
 
 def _scopes(can_write: bool) -> list[str]:
@@ -65,7 +74,12 @@ class RelayOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Ref
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         def fn(db):
             c = db.get(OAuthClient, client_id)
-            return OAuthClientInformationFull.model_validate(c.info) if c else None
+            if c is None:
+                return None
+            info = OAuthClientInformationFull.model_validate(c.info)
+            # Apps registered before offline_access was known may ask for it now.
+            info.scope = " ".join(dict.fromkeys([*(info.scope or "").split(), *KNOWN_SCOPES])) if info.scope else info.scope
+            return info
 
         return await self._run(fn)
 
@@ -171,7 +185,7 @@ class RelayOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Ref
             if r is None or r.client_id != client.client_id or r.revoked_at is not None or r.expires_at <= utcnow():
                 return None
             return RefreshToken(
-                token=refresh_token, client_id=r.client_id, scopes=_scopes(r.can_write),
+                token=refresh_token, client_id=r.client_id, scopes=[*_scopes(r.can_write), "offline_access"],
                 expires_at=int(r.expires_at.timestamp()), resource=r.resource, subject=str(r.user_id),
             )
 
@@ -257,7 +271,7 @@ def pending_request(db, handle: str) -> tuple[OAuthPending, dict]:
     return p, client.info if client else {}
 
 
-def approve(db, actor: svc.Actor, handle: str, project_id: Any, allow_write: bool) -> str:
+def approve(db, actor: svc.Actor, handle: str, project_id: Any, allow_write: bool, iss: str) -> str:
     """Create a code for the chosen project and return the redirect URL back to the client."""
     from mcp.server.auth.provider import construct_redirect_uri
 
@@ -279,14 +293,14 @@ def approve(db, actor: svc.Actor, handle: str, project_id: Any, allow_write: boo
         )
     )
     db.delete(p)
-    return construct_redirect_uri(p.params["redirect_uri"], code=code, state=p.params.get("state"))
+    return construct_redirect_uri(p.params["redirect_uri"], code=code, state=p.params.get("state"), iss=iss)
 
 
-def deny(db, handle: str) -> str:
+def deny(db, handle: str, iss: str) -> str:
     from mcp.server.auth.provider import construct_redirect_uri
 
     p, _ = pending_request(db, handle)
     db.delete(p)
     return construct_redirect_uri(
-        p.params["redirect_uri"], error="access_denied", error_description="The user declined.", state=p.params.get("state")
+        p.params["redirect_uri"], error="access_denied", error_description="The user declined.", state=p.params.get("state"), iss=iss
     )

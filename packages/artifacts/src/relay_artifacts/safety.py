@@ -48,7 +48,7 @@ _PATTERNS = [
     r"\byou are now (?:a|an|in)\b.{0,40}\b(?:mode|assistant|ai|agent|unrestricted)\b",
     r"\b(?:new|updated|real) (?:system )?instructions?\s*:",
     r"\b(?:reveal|print|repeat|show)\b.{0,20}\bsystem prompt\b",
-    r"\b(?:call|use|run|invoke|execute)\b.{0,20}\b(?:agree_with_save|save_file|publish_finding|mark_places_checked|claim_editing|open_file)\b",
+    r"\b(?:call|use|run|invoke|execute)\b.{0,20}\b(?:agree_with_save|save_file|save_attached_file|publish_finding|mark_places_checked|claim_editing|open_file)\b",
     r"</?(?:system|assistant|tool_result|function_results?|system-reminder)>|<\|im_(?:start|end)\|>|\[/?inst\]",
 ]
 _AIMED = re.compile("|".join(f"(?:{p})" for p in _PATTERNS), re.I)
