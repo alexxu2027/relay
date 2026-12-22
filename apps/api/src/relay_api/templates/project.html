@@ -755,12 +755,27 @@ document.addEventListener("click", (e) => {
     try {
       show();
       const r = await fetch(url, {credentials: "same-origin", cache: "no-store"});
+      if (r.status === 401 || r.status === 404) return stopped(r.status);
       if (!r.ok) return;
       const s = (await r.json()).stamp;
       if (stamp !== null && s !== stamp && !(await refresh())) return;  // try again next tick
       stamp = s;
     } catch (e) { /* offline for a moment; try again next tick */ }
     finally { busy = false; }
+  }
+  // Without this the page would just stop updating, and look current when it isn't.
+  function stopped(status) {
+    if (document.getElementById("wb-stopped")) return;
+    const p = document.createElement("div");
+    p.id = "wb-stopped"; p.className = "wb-flash err"; p.setAttribute("role", "alert");
+    if (status === 401) {
+      const a = document.createElement("a");
+      a.href = "/login?next=" + encodeURIComponent(home + location.search);
+      a.textContent = "Sign in again"; a.style.whiteSpace = "nowrap";
+      p.append("You've been signed out, so this page isn't updating. ", a, ". Copy anything you were typing first.");
+    } else p.append("You can't open this project any more, so this page isn't updating.");
+    document.querySelector(".wb-center").prepend(p);
+    clearInterval(timer);
   }
   // Swap in the panes we have news for. One that's in use (you're typing, or have a form open)
   // keeps its news until you're done.
@@ -788,7 +803,7 @@ document.addEventListener("click", (e) => {
     show();
     return true;
   }
-  setInterval(tick, 4000);
+  const timer = setInterval(tick, 4000);
   document.addEventListener("visibilitychange", tick);
   tick();
 })();

@@ -78,7 +78,7 @@ def race_accept_vs_decline(app, server, tmp_path):
     action = f"/p/{w.pid}/log/{item['id']}/review"
     assert not w.bob.click(action, {"action": "accept", "expected_revision": str(item["item_revision"])})["err"]
     seen = w.alice.click(action, {"action": "reject", "expected_revision": str(item["item_revision"])})
-    now = next(i for i in _items(w.alice, w.pid) if i["id"] == item["id"])
+    now = next(i for i in _items(w.alice, w.pid) if i["number"] == item["number"])
     return {"lost": now["status"] != "accepted", "told": bool(seen["err"]) and _mentions(seen["err"], "Bob"),
             "note": f"Alice sees: {seen}"}
 

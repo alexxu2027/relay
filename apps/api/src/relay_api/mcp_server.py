@@ -149,8 +149,10 @@ def build_mcp(app_state) -> FastMCP:
     def get_project_context(project_id: str, include_drafts: bool = False) -> dict[str, Any]:
         """Current project state: files and latest versions (and who is editing them), accepted
         decisions and findings, open items (including stale numbers found automatically), and
-        recent changes, with the project revision. Call this before relying on earlier assumptions."""
-        return run(lambda db, a: svc.get_context(db, a, project_id, include_drafts))
+        recent changes, with the project revision. Call this before relying on earlier assumptions.
+        brief_markdown holds the text of every item; items adds what the brief leaves out."""
+        # Trimmed after run(), so the check for text aimed at an AI has seen everything.
+        return _slim(run(lambda db, a: svc.get_context(db, a, project_id, include_drafts)))
 
     @mcp.tool(annotations=READS)
     def get_changes_since(project_id: str, revision: int) -> dict[str, Any]:
@@ -487,6 +489,14 @@ def build_mcp(app_state) -> FastMCP:
 
     _run_in_threads(mcp)
     return mcp
+
+
+def _slim(ctx: dict[str, Any]) -> dict[str, Any]:
+    """The brief already has each item's text, reason and author. Repeating them made up three
+    quarters of the answer on a big project, and the reader pays for every word. Drafts keep
+    everything: somebody still has to review them."""
+    keep = ("number", "kind", "status", "created_at", "open_places")
+    return ctx | {"items": [i if i["status"] == "draft" else {k: i[k] for k in keep if k in i} for i in ctx["items"]]}
 
 
 def _run_in_threads(mcp: FastMCP) -> None:

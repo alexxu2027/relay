@@ -254,6 +254,17 @@ Alex said go on these; the second, encrypted backup is shelved.
 
 **ChatGPT: built, not tried live.** ADR 0031, `lookup.py` (search, fetch), `attachments.py`, `save_attached_file`, sign-in details in `mcp_server.py`, `tests/test_chatgpt.py`. The live test needs Alex's ChatGPT account: `docs/chatgpt-test.md`. AI calls now run on worker threads, so a slow file no longer holds up the site.
 
+## 2026-12-22 (overnight): review rounds
+
+Alex asked for repeated review and improvement, with commits as needed. The scorecard was already at 0 from all targets, so these rounds looked at what it doesn't measure.
+
+**Rounds 1 to 3: done.** `tests/test_speed.py`, `tests/test_catch_up.py`.
+- Pages ask the database a steady number of questions, however many files, notes and versions a project has. On a large made-up project the session page went from 297 to about 60. Page output was compared before and after: the same.
+- The brief after a long absence listed the oldest changes, left out the newest and didn't say so. It now lists the newest and counts the rest. The same goes for older notes.
+- An AI catching up no longer gets every item twice (107 KB down to 46 KB on the same large project). Drafts still come in full.
+- A page left open after signing out says so instead of just no longer updating.
+- A full file reader says "try again in a minute"; a very slow attachment download is given up on after two minutes; search puts whole-word matches first.
+
 ## Next (needs people)
 
 - Alex: turn on two-step sign-in at `/account`; say which ChatGPT plan to test with; pick a mail service (or leave email off).

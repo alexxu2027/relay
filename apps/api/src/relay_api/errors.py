@@ -45,6 +45,10 @@ class TooMany(AppError):
         self.retry_after = retry_after
 
 
+class Busy(AppError):
+    status, code = 503, "busy"
+
+
 class QuotaExceeded(AppError):
     status, code = 413, "quota_exceeded"
 

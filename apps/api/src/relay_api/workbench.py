@@ -83,10 +83,10 @@ def _check_items(db, project: Project, statuses=("open", "resolved")) -> list[Lo
     return [i for i in rows if (i.source or {}).get("check")]
 
 
-def _places(db, project: Project, item: LogItem) -> list[dict]:
+def _places(db, project: Project, item: LogItem, sources: svc.CheckSources | None = None) -> list[dict]:
     done = set((item.source or {}).get("done") or [])
     return [r | {"done": r["key"] in done, "item_id": str(item.id), "item_number": item.number, "item_revision": item.item_revision}
-            for r in svc.stale_places(db, project, item)]
+            for r in svc.stale_places(db, project, item, sources)]
 
 
 # ------------------------------------------------------------------ navigation
@@ -97,8 +97,10 @@ def navigation(db, actor: svc.Actor, project_id: Any) -> dict:
     files = svc._files(db, project)
     open_places: dict[str, int] = {}
     model_open: dict[str, int] = {}
-    for item in _check_items(db, project, statuses=("open",)):
-        places = [p for p in _places(db, project, item) if not p["done"]]
+    checks = _check_items(db, project, statuses=("open",))
+    sources = svc.CheckSources(db, project, checks)
+    for item in checks:
+        places = [p for p in _places(db, project, item, sources) if not p["done"]]
         for p in places:
             open_places[p["document"]] = open_places.get(p["document"], 0) + 1
         src = item.source or {}
@@ -152,7 +154,11 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
         return names[uid]
 
     entries: list[dict] = []
-    items: dict[str, LogItem | None] = {}
+    # All the notes these events mention, in one question instead of one each.
+    mentioned = {svc._uuid(e.ref_id) for e in events if e.ref_type == "log_item"}
+    items: dict[str, LogItem | None] = {
+        str(i.id): i for i in db.scalars(select(LogItem).where(LogItem.project_id == project.id, LogItem.id.in_(mentioned)))
+    }
 
     def item(ref_id: str) -> LogItem | None:
         if ref_id not in items:
@@ -161,6 +167,12 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
             except Exception:
                 items[ref_id] = None
         return items[ref_id]
+
+    sources = svc.CheckSources(db, project, [i for i in items.values() if (i.source or {}).get("check")])
+    saved = {(svc._uuid(e.ref_id), int(m.group(1))) for e in events
+             if e.type == "artifact.version.published" and (m := _VERSION_IN_SUMMARY.search(e.summary))}
+    versions = svc.versions_by_number(db, project, list(saved))
+    files = {a.id: a for a in db.scalars(select(Artifact).where(Artifact.project_id == project.id))}
 
     discussion: dict = {}
     for n in db.scalars(select(LogItem).where(LogItem.project_id == project.id, LogItem.kind == "note")).all():
@@ -180,11 +192,11 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
         base = {"at": e.at, "seq": e.seq, "who": who(name_of(e.actor_id), e.via)}
         t = e.type
         if t == "artifact.version.published":
-            art = db.scalar(select(Artifact).where(Artifact.project_id == project.id, Artifact.id == svc._uuid(e.ref_id)))
+            art = files.get(svc._uuid(e.ref_id))
             m = _VERSION_IN_SUMMARY.search(e.summary)
             ver = None
             if art is not None and art.archived_at is None and art.deleted_at is None and m:
-                ver = db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == int(m.group(1))))
+                ver = versions.get((art.id, int(m.group(1))))
             if ver is None:
                 entries.append(base | {"type": "line", "text": e.summary})
                 continue
@@ -218,7 +230,7 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
             if it is None:
                 continue
             if it.kind == "open_item" and (it.source or {}).get("check"):
-                places = _places(db, project, it)
+                places = _places(db, project, it, sources)
                 src = it.source or {}
                 entries.append(base | {
                     "type": "check",
@@ -306,11 +318,13 @@ def inspector(db, actor: svc.Actor, project_id: Any, artifact_id: str | None, ta
     listed: set[tuple] = set()
     # Open checklists first. A closed one only adds what was ticked on it: its other places were
     # either taken over by a newer checklist or no longer matter.
-    for it in sorted(_check_items(db, project), key=lambda i: (i.status != "open", -i.number)):
+    checks = _check_items(db, project)
+    sources = svc.CheckSources(db, project, checks)
+    for it in sorted(checks, key=lambda i: (i.status != "open", -i.number)):
         src = it.source or {}
         mine = str(art.id) in (src.get("artifact_id"), src.get("model_artifact_id"))
         model = src.get("model_artifact_id") or src.get("artifact_id")
-        for p in _places(db, project, it):
+        for p in _places(db, project, it, sources):
             if (it.status != "open" and not p["done"]) or (model, p["key"]) in listed:
                 continue
             if (_is_sheet(art.name) and mine) or p.get("document") == art.name:

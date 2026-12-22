@@ -26,6 +26,8 @@ from relay_artifacts import Cell, DocBlock, UnsupportedFile, WorkbookCells
 from relay_artifacts.safety import UnsafeFile
 from relay_artifacts.worker import unpack
 
+from .errors import Busy
+
 log = logging.getLogger("relay.reader")
 
 SECONDS = 60  # for one file
@@ -146,7 +148,7 @@ def batch():
         yield
         return
     if not _slots.acquire(timeout=SECONDS):
-        raise UnreadableFile("too many files are being read")
+        raise Busy("Relay is busy reading other files, so nothing was changed. Try again in a minute.")
     holder: list = [None]
     token = _current.set(holder)
     try:

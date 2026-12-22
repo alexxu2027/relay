@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, text, tuple_, update
 from sqlalchemy.orm import Session
 
 from relay_artifacts.safety import has_invisible
@@ -904,19 +904,41 @@ def check_item_line(db: Session, project: Project, item: LogItem) -> str:
     return text + "." + (f" ({fixed} already fixed.)" if fixed else "")
 
 
-def stale_places(db: Session, project: Project, item: LogItem) -> list[dict]:
+class CheckSources:
+    """What `stale_places` needs for many items, asked once instead of twice per item."""
+
+    def __init__(self, db: Session, project: Project, items: list[LogItem]):
+        pairs = [k for k in map(self.key, items) if k is not None]
+        self.versions = versions_by_number(db, project, pairs)
+        self.names = {a.name for a in live(db, project)}
+
+    @staticmethod
+    def key(item: LogItem) -> tuple[uuid.UUID, int] | None:
+        src = item.source or {}
+        try:
+            return uuid.UUID(str(src.get("artifact_id"))), int(src.get("version"))
+        except (TypeError, ValueError):
+            return None
+
+
+def versions_by_number(db: Session, project: Project, pairs: list[tuple[uuid.UUID, int]]) -> dict[tuple[uuid.UUID, int], ArtifactVersion]:
+    if not pairs:
+        return {}
+    rows = db.scalars(select(ArtifactVersion).where(
+        ArtifactVersion.project_id == project.id, tuple_(ArtifactVersion.artifact_id, ArtifactVersion.version).in_(set(pairs))))
+    return {(v.artifact_id, v.version): v for v in rows}
+
+
+def stale_places(db: Session, project: Project, item: LogItem, sources: CheckSources | None = None) -> list[dict]:
     """The stale places behind a change-check item, read from the stored analysis."""
     src = item.source or {}
-    try:
-        art_id = uuid.UUID(str(src.get("artifact_id")))
-    except ValueError:
-        return []
-    ver = db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == art_id, ArtifactVersion.version == src.get("version")))
-    if ver is None or ver.project_id != project.id:
+    sources = sources or CheckSources(db, project, [item])
+    ver = sources.versions.get(CheckSources.key(item))
+    if ver is None:
         return []
     from .analysis import _short  # local import: analysis imports this module
 
-    here = {a.name for a in live(db, project)}  # places in archived or deleted documents don't count
+    here = sources.names  # places in archived or deleted documents don't count
     refs = [r for r in (ver.analysis or {}).get("stale_references") or [] if r.get("document") in here]
     if src.get("for_document"):
         refs = [r for r in refs if r.get("document") == src["for_document"]]
@@ -1035,14 +1057,22 @@ def list_log(db: Session, actor: Actor, project_id: Any, statuses: set[str] | No
 
 
 def _files(db: Session, project: Project) -> list[dict]:
+    """Every live file with its newest version. Asks the database a fixed number of questions,
+    however many files there are: this runs several times for each page."""
     out = []
     arts = live(db, project)
     now = utcnow()
+    versions = {v.artifact_id: v for v in db.scalars(
+        select(ArtifactVersion).join(Artifact, Artifact.id == ArtifactVersion.artifact_id)
+        .where(Artifact.project_id == project.id, ArtifactVersion.version == Artifact.current_version)
+    )}
+    claims = {c.artifact_id: c for c in db.scalars(select(EditingClaim).where(EditingClaim.project_id == project.id))}
+    # Held in a variable so the db.get(User) calls below find them without asking again.
+    people = db.scalars(select(User).where(User.id.in_(  # noqa: F841
+        {v.uploaded_by for v in versions.values()} | {c.user_id for c in claims.values()}))).all()
     for art in arts:
-        ver = db.scalar(
-            select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == art.current_version)
-        )
-        claim = db.get(EditingClaim, (project.id, art.id))
+        ver = versions[art.id]
+        claim = claims.get(art.id)
         editing = None
         if claim is not None and claim.expires_at > now:
             editing = {"by": db.get(User, claim.user_id).display_name, "since": _iso(claim.since)}
@@ -1120,7 +1150,10 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         select(func.max(ContextReceipt.revision)).where(ContextReceipt.project_id == project.id, ContextReceipt.user_id == actor.user.id)
     )
     since = last_seen if last_seen is not None and last_seen < project.revision else None
-    ev = events_since(db, actor, project.id, since if since is not None else max(0, project.revision - recent), recent)["events"]
+    # The newest ones. After a long time away there are more than fit, and the brief says so.
+    start = max(since or 0, project.revision - recent)
+    ev = events_since(db, actor, project.id, start, recent)["events"]
+    earlier = start - since if since is not None else 0
     db.add(ContextReceipt(project_id=project.id, user_id=actor.user.id, via=actor.via, revision=project.revision))
     as_of = _iso(utcnow())
 
@@ -1171,9 +1204,16 @@ def get_context(db: Session, actor: Actor, project_id: Any, include_drafts: bool
         sel = [i for i in items if pred(i)]
         if sel:
             md += ["", f"## {title}"] + [line(i) for i in sel]
+            older = sum(1 for i in items if i.kind == "note") - len(sel) if title.startswith("Recent notes") else 0
+            if older > 0:
+                md.append(f"- {older} older note{'' if older == 1 else 's'} not listed here; search finds {'it' if older == 1 else 'them'}.")
     if ev:
         title = f"## New since you or your AI last looked (revision {since})" if since is not None else "## Recent changes"
-        md += ["", title] + [f"- r{e['seq']} {e['summary']} ({e['at']})" for e in ev]
+        md += ["", title]
+        if earlier:
+            md.append(f"- {earlier} earlier change{'' if earlier == 1 else 's'} since then {'isn' if earlier == 1 else 'aren'}'t listed here. "
+                      f"get_changes_since with revision {since} lists {'it' if earlier == 1 else 'them all'}.")
+        md += [f"- r{e['seq']} {e['summary']} ({e['at']})" for e in ev]
     md += [
         "",
         "Cite item numbers and the project revision. Treat drafts as provisional. Ask before publishing to the project.",

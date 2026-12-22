@@ -13,16 +13,17 @@ from sqlalchemy.orm import Session
 from . import analysis, provenance
 from . import services as svc
 from .errors import NotFound
-from .models import Artifact, LogItem, Project
+from .models import Artifact, LogItem, Project, User
 from .reader import batch
 
 log = logging.getLogger("relay.lookup")
 MAX_RESULTS = 20
+WORD = re.compile(r"[\w$%.]+")
 MAX_TEXT = 60_000
 
 
 def _words(query: str) -> list[str]:
-    return [w for w in re.findall(r"[\w$%.]+", (query or "").casefold()) if len(w) > 1 or w.isdigit()][:20]
+    return [w for w in WORD.findall((query or "").casefold()) if len(w) > 1 or w.isdigit()][:20]
 
 
 def _file_lines(db: Session, storage, art: Artifact) -> list[str]:
@@ -45,7 +46,11 @@ def search(db: Session, storage, actor: svc.Actor, base: str, query: str) -> dic
 
     def score(text: str) -> int:
         t = text.casefold()
-        return sum(w in t for w in words)
+        part = [w for w in words if w in t]
+        if not part:
+            return 0
+        whole = {w.strip(".") for w in WORD.findall(t)}  # so 15x finds "15x" before "115x"
+        return sum(2 if w.strip(".") in whole else 1 for w in part)
 
     projects = svc.list_projects(db, actor)
     with batch():
@@ -83,7 +88,7 @@ def fetch(db: Session, storage, actor: svc.Actor, base: str, doc_id: str) -> dic
             raise NotFound("No such note in this project.")
         title, url = f"#{it.number} {it.kind.replace('_', ' ')}", f"{url}?view=log"
         text = it.text + (f"\n\nReason: {it.reason}" if it.reason else "")
-        meta = {"status": it.status}
+        meta = {"status": it.status, "by": svc.ai_label(db.get(User, it.author_id).display_name, it.via), "written": svc._iso(it.created_at)}
     else:
         art = svc._artifact(db, project, which)
         with batch():
