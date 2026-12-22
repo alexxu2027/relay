@@ -28,7 +28,7 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 
 - **S1.** No email check at sign-up and no password reset. Needs an email service.
 - **S2.** No two-step sign-in.
-- **S3.** No automatic check for vulnerable dependencies. A one-off `pip-audit` on 2026-12-21 found none.
+- **S8.** Pillow 13.0.0 has a published crash bug with no fixed version yet (GHSA-rr9w-vmjp-9cg9, 2026-12-22). Relay never uses the affected part (ImageMath), so `.github/workflows/dependencies.yml` ignores that one notice. Upgrade and remove the exception when a fix is out.
 - **S4.** Files are parsed inside the app itself. Size and entity limits are in place, but a parser bug would run with the app's access.
 - **S5.** The injection guard has not been tried against a real AI.
 - **S6.** `RELAY_SIGNUP` defaults to `open`. `scripts/start-relay.ps1` sets `invite`; `scripts/start-app-tunnel.ps1` (temporary tunnel, test data only) does not.
@@ -47,6 +47,7 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 
 ## Resolved
 
+- **S3. Vulnerable dependencies.** Resolved 2026-12-22: `.github/workflows/dependencies.yml` checks both lock files on every push and every Monday.
 - **U7. SDK revocation quirk.** Resolved 2026-12-06. The MCP SDK (1.30.0 installed; 2.3.0 and upstream main still the same, no upstream issue filed) makes `client_secret` required on `/revoke`. `mcp_server._allow_revoke_without_secret` swaps in a model where it defaults to empty, so public clients can revoke without it. Regression test: `test_revoke_works_without_client_secret`.
 - **D1. License.** Resolved 2026-12-06: the owner chose MIT for now (`LICENSE`).
 - **U8. Housekeeping.** Resolved 2026-12-02 by S2: `relay_api/maintenance.py`, run every hour by the app or by `relay-admin cleanup`.

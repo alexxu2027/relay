@@ -1,0 +1,37 @@
+name: Dependencies
+
+# Compares the locked package versions with the public list of known vulnerabilities. Weekly as
+# well, because a package can turn out to be unsafe long after it was last changed here.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 13 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [".", "experiments/connection-test"]
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv export --quiet --locked --all-packages --no-emit-workspace --format requirements-txt --output-file "$RUNNER_TEMP/locked.txt"
+      # Ignored on purpose. Remove each line once a fixed version is out (docs/ISSUES.md S8).
+      # GHSA-rr9w-vmjp-9cg9: Pillow's ImageMath can crash on division. No fixed version yet
+      # (2026-12-22). Relay never calls ImageMath; Pillow only comes along with python-pptx.
+      - run: >-
+          uvx pip-audit@2.9.0 --disable-pip --require-hashes --requirement "$RUNNER_TEMP/locked.txt"
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9

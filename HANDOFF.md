@@ -240,6 +240,14 @@ Also fixed: a checklist that was only closed or replaced said "all fixed".
 
 Not checked: a real phone (Safari behaves differently from Chrome in places), and uploading from one.
 
+## 2026-12-22 (overnight): account safety, start with Windows, ChatGPT
+
+Alex said go on these; the second, encrypted backup is shelved.
+
+**Start with Windows: done.** `scripts/autostart-relay.ps1` sets up a scheduled task named "Relay" for the signed-in user, which runs `keep-relay-running.ps1`; that starts Relay again whenever it stops. Also `-Restart` (after a code change), `-Stop` and `-Remove`. Log: `var/logs/relay.log`. Checked: killed the app and it was back in 29 seconds; stop leaves nothing running and closes the public address. Not checked: an actual Windows restart.
+
+**Dependency checks: done.** `.github/workflows/dependencies.yml`, on every push and every Monday. Its first run found one Pillow notice that doesn't affect Relay (ISSUES S8).
+
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).
