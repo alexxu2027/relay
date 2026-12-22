@@ -236,7 +236,9 @@ Also fixed: a checklist that was only closed or replaced said "all fixed".
 
 **Step 3, "Ready to send" check: done.** `readiness.py`, migration `f1b6d8e4a3c7`, ADR 0028, `tests/test_readiness.py`, AI tool `check_ready_to_send`. 425 tests pass.
 
-Still to do: step 4 phones.
+**Step 4, phones: done, except a real phone.** Under 680 pixels the project page shows one pane at a time (Files and people, Session, the open file) with a bar at the top. Walked through as an imitation iPhone (headless Chrome, 390 pixels, touch): open an invite, sign up, join, read, post, open files, see a number's source, run the ready check, agree. Nothing sticks out sideways, no field makes the page zoom. The desktop pages were compared by picture before and after and are the same. `tests/test_phone.py`. 428 tests pass.
+
+Not checked: a real phone (Safari behaves differently from Chrome in places), and uploading from one.
 
 ## Next (needs people)
 

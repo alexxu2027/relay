@@ -31,6 +31,11 @@
   .card { border:1px solid var(--line); border-radius:8px; padding:12px; margin:10px 0; background:var(--soft); }
   code, pre { font-family: ui-monospace, Consolas, monospace; font-size:.9em; } pre { white-space:pre-wrap; word-break:break-word; }
   .secret { word-break:break-all; background:var(--soft); padding:8px; border-radius:6px; border:1px dashed var(--warn); }
+  @media (max-width: 680px) {
+    /* iPhones zoom the page in when a field's text is under 16px. */
+    input[type=text], input[type=email], input[type=password], select, textarea { font-size:16px !important; }
+    button, .btn { min-height:40px; }
+  }
 </style>
 {% block head %}{% endblock %}
 </head>

@@ -42,6 +42,7 @@
   .wb .card { border:1px solid var(--wb-line); border-radius:8px; background:var(--wb-panel); padding:12px 14px; margin-top:6px; }
 
   .wb-top { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:10px 18px; background:var(--wb-panel); border-bottom:1px solid var(--wb-line); }
+  .wb-switch { display:none; }
   .wb-cols { display:flex; flex-wrap:wrap; flex:1 1 auto; }
   .wb-nav { flex:1 1 220px; max-width:264px; background:var(--wb-panel); border-right:1px solid var(--wb-line); padding:16px 12px; display:flex; flex-direction:column; gap:20px; }
   .wb-nav .wb-row { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:6px; color:var(--wb-ink); font-size:13px; }
@@ -81,6 +82,27 @@
     .wb-nav, .wb-insp { max-width:none; border:0; }
     .wb-body-in, .wb-head, .wb-compose { padding-left:16px; padding-right:16px; }
     .wb-flash { margin-left:16px; margin-right:16px; }
+    /* One pane at a time, picked with the bar at the top. */
+    .wb { min-height:100dvh; }
+    .wb-top { flex-wrap:nowrap; gap:10px; padding:8px 12px; }
+    .wb-top .wide { display:none !important; }
+    .wb-top .name { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .wb-switch { display:flex; position:sticky; top:0; z-index:5; background:var(--wb-panel); border-bottom:1px solid var(--wb-line); }
+    .wb-switch button { flex:1 1 0; min-width:0; min-height:44px; padding:0 8px; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--wb-muted); font:inherit; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .wb-switch button[aria-pressed=true] { color:var(--wb-ink); border-bottom-color:var(--wb-accent); font-weight:500; }
+    .wb-cols { flex-direction:column; flex-wrap:nowrap; }
+    .wb-nav, .wb-insp { flex:1 0 auto; }
+    .wb[data-pane=files] .wb-insp, .wb[data-pane=files] .wb-center > :not(.wb-flash) { display:none; }
+    .wb[data-pane=main] .wb-nav, .wb[data-pane=main] .wb-insp { display:none; }
+    .wb[data-pane=file] .wb-nav, .wb[data-pane=file] .wb-center > :not(.wb-flash) { display:none; }
+    .wb:not([data-pane=main]) .wb-center { flex:none; order:-1; background:var(--wb-panel); }
+    .wb-insp { padding:0 16px 24px; }
+    .wb .btn { min-height:40px; }
+    .wb-nav .wb-row { min-height:44px; font-size:15px; }
+    .wb-tabs a { padding:12px 2px; }
+    .wb details > summary { padding:8px 0; }
+    .wb-chk button { width:34px; height:34px; min-height:0; }
+    .wb-compose { padding-top:10px; padding-bottom:12px; }
   }
 .wb-agree { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px }
 .wb-agree form { margin:0 }
@@ -198,26 +220,49 @@
 {% endmacro %}
 
 {% block layout %}
-<div class="wb">
+<div class="wb" data-pane="{{ 'file' if request.query_params.get('file') else 'main' }}">
   <header class="wb-top">
     <a href="/" style="display:flex; align-items:center; gap:8px; color:var(--wb-ink); font-weight:600; font-size:15px">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--wb-accent)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10a3 3 0 0 1 0 6H8"/><path d="M8 17h12"/><path d="M17 14l3 3-3 3"/></svg>Relay</a>
-    <span style="color:var(--wb-muted)">/</span>
-    <span style="font-size:14px">{{ state.name }}</span>
-    <span class="pill grey">{{ state.your_role }}</span>
+    <span class="wide" style="color:var(--wb-muted)">/</span>
+    <span class="name" style="font-size:14px">{{ state.name }}</span>
+    <span class="pill grey wide">{{ state.your_role }}</span>
     {% if state.archived %}<span class="pill amber">archived, read-only</span>{% endif %}
     <span style="flex:1 1 auto"></span>
-    <span style="display:flex; align-items:center; gap:6px">
+    <span class="wide" style="display:flex; align-items:center; gap:6px">
       {% for m in nav.people %}<span class="av person" title="{{ m.name }}" style="width:26px; height:26px">{{ m.initials }}</span>{% endfor %}
       {% for m in nav.people if m.editing %}<span class="muted" style="margin-left:6px">{{ m.name }} is editing {{ m.editing }}</span>{% endfor %}
     </span>
-    <span class="muted">{{ user.display_name }}</span>
+    <span class="muted wide">{{ user.display_name }}</span>
     <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Log out</button></form>
   </header>
+  <div class="wb-switch" role="group" aria-label="Show">
+    <button type="button" data-show="files">Files and people</button>
+    <button type="button" data-show="main">{{ {"session": "Session", "log": "Decisions", "setup": "Setup"}[view] }}</button>
+    {% if inspector %}<button type="button" data-show="file">{{ inspector.file.name }}</button>{% endif %}
+  </div>
+  <script nonce="{{ request.state.csp_nonce }}">
+  // Phones show one pane at a time. Remember which one, so a form or a link lands where you'd expect.
+  (() => {
+    const wb = document.querySelector(".wb"), key = "relay-pane-{{ state.project_id }}", buttons = [...document.querySelectorAll(".wb-switch button")];
+    const keep = p => { try { sessionStorage.setItem(key, p); } catch (e) { /* private mode: use the default */ } };
+    const show = p => { wb.dataset.pane = p; for (const b of buttons) b.setAttribute("aria-pressed", b.dataset.show === p); };
+    let p = wb.dataset.pane;
+    try { if (new URL(document.referrer).pathname.startsWith("/p/{{ state.project_id }}")) p = sessionStorage.getItem(key) || p; } catch (e) { /* came from elsewhere */ }
+    show(buttons.some(b => b.dataset.show === p) ? p : "main");
+    for (const b of buttons) b.addEventListener("click", () => { show(b.dataset.show); keep(b.dataset.show); scrollTo(0, 0); });
+    document.addEventListener("click", e => {
+      const a = e.target.closest(".wb a[href]");
+      if (!a || a.pathname !== "/p/{{ state.project_id }}") return;
+      keep(a.closest("[data-views]") || !a.search.includes("file=") ? "main" : "file");
+    }, true);
+    document.addEventListener("submit", e => keep(e.target.closest(".wb-nav") ? "file" : wb.dataset.pane), true);
+  })();
+  </script>
 
   <div class="wb-cols">
     <nav class="wb-nav" id="wb-nav" aria-label="Project">
-      <div>
+      <div data-views>
         <p class="sec">Views</p>
         <a class="wb-row {% if view == 'session' %}on{% endif %}" href="/p/{{ state.project_id }}{% if inspector %}?file={{ inspector.file.artifact_id }}{% endif %}">
           <span style="flex:1">Shared session</span></a>
@@ -273,7 +318,7 @@
         <div class="setup-card">
           <h2>Start here</h2>
           <ul style="margin:6px 0 0; padding:0; list-style:none; line-height:2">
-            <li>{{ "✓" if has_files else "○" }} Add your files with <strong>+ Add a file</strong> on the left.</li>
+            <li>{{ "✓" if has_files else "○" }} Add your files with <strong>+ Add a file</strong> in the Files list.</li>
             <li>{{ "✓" if has_team else "○" }} Invite your teammate under <a href="/p/{{ state.project_id }}?view=setup">People and setup</a>.</li>
             <li>{{ "✓" if has_ai else "○" }} Connect your AI there too, so it can read this session whenever you ask it about the project.</li>
           </ul>

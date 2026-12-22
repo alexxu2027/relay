@@ -7,10 +7,10 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="next" value="{{ next }}">
     {% if mode == "signup" %}
-    <p><label>Your name<br><input type="text" name="display_name" required maxlength="100"></label></p>
+    <p><label>Your name<br><input type="text" name="display_name" required autocomplete="name" maxlength="100"></label></p>
     {% endif %}
-    <p><label>Email<br><input type="email" name="email" required></label></p>
-    <p><label>Password{% if mode == "signup" %} (at least 10 characters){% endif %}<br><input type="password" name="password" required minlength="{{ 10 if mode == 'signup' else 1 }}"></label></p>
+    <p><label>Email<br><input type="email" name="email" required autocomplete="email"></label></p>
+    <p><label>Password{% if mode == "signup" %} (at least 10 characters){% endif %}<br><input type="password" name="password" required autocomplete="{{ 'new-password' if mode == 'signup' else 'current-password' }}" minlength="{{ 10 if mode == 'signup' else 1 }}"></label></p>
     <p><button type="submit">{{ "Sign up" if mode == "signup" else "Log in" }}</button></p>
   </form>
   {% if mode == "signup" %}
