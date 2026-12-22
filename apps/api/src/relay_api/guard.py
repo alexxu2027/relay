@@ -77,5 +77,5 @@ def protect(result: dict[str, Any]) -> dict[str, Any]:
         head |= {"warning": WARNING, "suspicious_text": cleaned(found)}
     if "brief_markdown" in out:
         title, _, rest = out["brief_markdown"].partition("\n")
-        out["brief_markdown"] = "\n".join([title, NOTICE] + ([f"WARNING: {WARNING}"] if found else []) + [rest])
+        out["brief_markdown"] = "\n".join([title, NOTICE] + ([f"WARNING: {WARNING} Found in: {'; '.join(clean(f['where']) for f in found)}."] if found else []) + [rest])
     return head | out

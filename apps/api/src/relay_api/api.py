@@ -11,6 +11,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from . import guard
 from . import services as svc
 from .errors import Unauthorized
 
@@ -369,7 +370,7 @@ def review(project_id: str, item_id: str, body: ReviewIn, actor: svc.Actor = Dep
 
 @router.get("/projects/{project_id}/context")
 def context(project_id: str, include_drafts: bool = False, actor: svc.Actor = Depends(get_actor), db: Session = DB):
-    return svc.get_context(db, actor, project_id, include_drafts)
+    return guard.protect(svc.get_context(db, actor, project_id, include_drafts))
 
 
 @router.get("/projects/{project_id}/events")

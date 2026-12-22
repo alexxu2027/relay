@@ -70,6 +70,59 @@ def cmd_restore(args) -> int:
     return 0
 
 
+def cmd_backup_daily(args) -> int:
+    """For a scheduled job: a dated backup, checked straight away, then old ones removed. Only a
+    good new backup lets an old one go. Everything is also written to backup.log in the folder."""
+    import re
+    import shutil
+    from datetime import datetime
+    from pathlib import Path
+
+    from .backup import backup, verify
+
+    root = Path(args.dir)
+    root.mkdir(parents=True, exist_ok=True)
+
+    def say(text: str) -> None:
+        print(text)
+        with open(root / "backup.log", "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}\n")
+
+    out = root / f"relay-{datetime.now():%Y%m%d-%H%M%S}"
+    try:
+        engine, storage = _engine_and_storage()
+        backup(engine, storage, str(out))
+        m = verify(str(out), load_settings().database_url)
+    except Exception as exc:
+        say(f"FAILED {out.name}: {type(exc).__name__}. Old backups were kept.")
+        return 1
+    say(f"OK {out.name}: {sum(t['rows'] for t in m['tables'].values())} rows, {len(m['files'])} files, checked.")
+    mine = sorted(d for d in root.iterdir() if re.fullmatch(r"relay-\d{8}-\d{6}", d.name) and (d / "manifest.json").is_file())
+    for old in mine[: -args.keep]:
+        shutil.rmtree(old)
+        say(f"Removed {old.name}: only the newest {args.keep} are kept.")
+    return 0
+
+
+def cmd_accounts(args) -> int:
+    from sqlalchemy import func, select
+
+    from .models import User
+
+    _, factory = _factory()
+    with transaction(factory) as db:
+        n = db.scalar(select(func.count()).select_from(User))
+    print(f"{n} accounts.")
+    return 0 if n else 1
+
+
+def _keep(value: str) -> int:
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError("keep at least 1")
+    return n
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="relay-admin", description="Relay operator commands")
     sub = p.add_subparsers(dest="command", required=True)
@@ -79,6 +132,12 @@ def build_parser() -> argparse.ArgumentParser:
     b = sub.add_parser("backup", help="write a full backup (database rows and stored files) to a new folder")
     b.add_argument("--out", required=True)
     b.set_defaults(func=cmd_backup)
+    d = sub.add_parser("backup-daily", help="make and check a dated backup in a folder, and keep only the newest ones")
+    d.add_argument("--dir", required=True)
+    d.add_argument("--keep", type=_keep, default=14)
+    d.set_defaults(func=cmd_backup_daily)
+    a = sub.add_parser("accounts", help="count accounts; exit code 1 if there are none")
+    a.set_defaults(func=cmd_accounts)
     v = sub.add_parser("verify-backup", help="check a backup folder without restoring it")
     v.add_argument("--from", dest="src", required=True)
     v.set_defaults(func=cmd_verify)

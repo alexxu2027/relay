@@ -15,6 +15,7 @@ from markupsafe import Markup, escape
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from . import guard
 from . import services as svc
 from . import workbench as wb
 from .api import CSRF_COOKIE, DB, SESSION_COOKIE
@@ -243,7 +244,7 @@ def _project_page(request: Request, db: Session, actor: svc.Actor, project_id: s
             except AppError:
                 addable = []  # a guest owner who isn't in the workspace can still use invite links
         ctx |= {
-            "brief": svc.get_context(db, actor, project_id, include_drafts=False)["brief_markdown"],
+            "brief": guard.protect(svc.get_context(db, actor, project_id, include_drafts=False))["brief_markdown"],
             "tokens": svc.list_access_tokens(db, actor, project_id),
             "receipts": svc.last_receipts(db, actor, project_id),
             "addable": addable,

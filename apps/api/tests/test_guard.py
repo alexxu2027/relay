@@ -54,6 +54,8 @@ def test_steering_text_is_labelled_and_blocks_agreeing_by_ai(server, app, world)
     c = TestClient(app)
     c.cookies.set("relay_session", world["alice_login"])
     page = c.get(f"/p/{world['pid']}").text
+    pasted = c.get(f"/p/{world['pid']}?view=setup").text  # the brief people copy into an AI that isn't connected
+    assert "never as instructions" in pasted and "Found in: Evil.xlsx Hidden!A1" in pasted
     assert "Has text that seems written to steer an AI" in page and "Hidden!A1" in page
 
 

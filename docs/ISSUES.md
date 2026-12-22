@@ -19,7 +19,7 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 
 ## Decisions for the owner
 
-- **D2. Hosting for milestone 1.** Needed before step 4 so the cloud chat app can reach Relay when no laptop is on. Must be a free tier unless approved. Decided 2026-12-11 for development: option A (desktop plus a stable free tunnel, Tailscale Funnel suggested). Not set up yet.
+- **D2. Hosting for milestone 1.** Needed before step 4 so the cloud chat app can reach Relay when no laptop is on. Must be a free tier unless approved. Decided 2026-12-11 for development: option A (desktop plus a stable free tunnel, Tailscale Funnel suggested). Chosen 2026-12-21: Tailscale Funnel, free plan. Start script written; waiting for the owner to sign in.
 - **D3. Login approach for step 2.** Proposed: a simple built-in login for the pilot, with the real identity and OAuth choice made after step 1 results.
 - **D4. Can people accept their own AI's drafts?** Decided 2026-12-11: yes. Since step 2 the code only lets a teammate agree with an AI save; built the same day: you can Confirm your own AI's save. It shows as "you confirmed your AI's save", still waits for a teammate, and doesn't set aside anyone's drafts; a version you uploaded yourself still needs a teammate.
 - **D5. Agree with a teammate's save from chat?** Raised 2026-12-11 by the scorecard: the last page trip in the main loop is the Agree click. The PRD (spec 03) says "Only human UI reviewer can accept authoritative material changes in MVP", so the AI can't agree for you. Options: keep it (one trip to the page per teammate save), or allow "agree" from chat when you say so in the chat, shown as "agreed by Alex through their AI". Decided 2026-12-11: allow it. Built the same day as the `agree_with_save` tool: only after the person says so in chat, needs a write connection, and is always shown as "through their AI". This relaxes the PRD rule above for the MVP.
@@ -31,7 +31,8 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 - **S3.** No automatic check for vulnerable dependencies. A one-off `pip-audit` on 2026-12-21 found none.
 - **S4.** Files are parsed inside the app itself. Size and entity limits are in place, but a parser bug would run with the app's access.
 - **S5.** The injection guard has not been tried against a real AI.
-- **S6.** `RELAY_SIGNUP` defaults to `open`. The Tailscale start script must set it to `invite`.
+- **S6.** `RELAY_SIGNUP` defaults to `open`. `scripts/start-relay.ps1` sets `invite`; `scripts/start-app-tunnel.ps1` (temporary tunnel, test data only) does not.
+- **S7.** Daily backups are on the same disk as Relay and are not encrypted.
 
 ## Known limits (accepted)
 

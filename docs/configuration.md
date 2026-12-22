@@ -64,6 +64,7 @@ Built-in request limits (in `relay_api/ratelimit.py`):
 No settings. Commands, run on the server with the app's environment:
 
 - `uv run relay-admin backup --out <new folder>` writes the database rows and every stored file, with `manifest.json` written last.
+- `uv run relay-admin backup-daily --dir <folder> --keep 14` makes a dated backup, checks it, then removes the oldest. `scripts/schedule-backup.ps1` runs it every day on Windows.
 - `uv run relay-admin verify-backup --from <folder>` checks a backup without restoring it. Exit code 1 means it isn't usable.
 - `uv run relay-admin restore --from <folder>` restores into an empty database and the configured storage. Add `--i-know-this-wipes` to replace an existing database's rows.
 

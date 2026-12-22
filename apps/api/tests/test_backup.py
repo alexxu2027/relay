@@ -255,3 +255,32 @@ def test_cli_backup_verify_restore(app, engine, populated, tmp_path, monkeypatch
     assert admin.main(["restore", "--from", str(tmp_path / "bk"), "--i-know-this-wipes"]) == 0
     (tmp_path / "bk" / "manifest.json").unlink()
     assert admin.main(["verify-backup", "--from", str(tmp_path / "bk")]) == 1
+
+
+def test_daily_backup_checks_itself_and_keeps_only_the_newest(app, team, tmp_path, monkeypatch):
+    from relay_api import admin
+
+    monkeypatch.setenv("RELAY_DATABASE_URL", app.state.engine.url.render_as_string(hide_password=False))
+    monkeypatch.setenv("RELAY_STORAGE_DIR", str(app.state.settings.storage_dir))
+    root = tmp_path / "b"
+    for name in ("relay-20200101-000000", "relay-20200102-000000", "my notes", "relay-20200103-000000"):
+        (root / name).mkdir(parents=True)
+    for name in ("relay-20200101-000000", "relay-20200102-000000"):
+        (root / name / "manifest.json").write_text("{}")
+    assert admin.main(["backup-daily", "--dir", str(root), "--keep", "2"]) == 0
+    left = {p.name for p in root.iterdir() if p.is_dir()}
+    # The oldest finished backup went; other folders and unfinished ones are not touched.
+    assert {"relay-20200102-000000", "my notes", "relay-20200103-000000"} < left and "relay-20200101-000000" not in left and len(left) == 4
+    assert "OK relay-" in (root / "backup.log").read_text()
+    monkeypatch.setattr("relay_api.backup.verify", lambda *a: (_ for _ in ()).throw(RuntimeError()))
+    assert admin.main(["backup-daily", "--dir", str(root), "--keep", "1"]) == 1
+    assert (root / "relay-20200102-000000").exists() and "FAILED" in (root / "backup.log").read_text()
+
+
+def test_accounts_command_says_when_there_are_none(app, make_user, monkeypatch):
+    from relay_api import admin
+
+    monkeypatch.setenv("RELAY_DATABASE_URL", app.state.engine.url.render_as_string(hide_password=False))
+    assert admin.main(["accounts"]) == 1
+    make_user("Alice")
+    assert admin.main(["accounts"]) == 0
