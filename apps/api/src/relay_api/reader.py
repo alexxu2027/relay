@@ -52,6 +52,12 @@ def configure(mode: str) -> None:
     _mode = mode
 
 
+def warm_up() -> None:
+    """Called when Relay starts, so the first upload doesn't wait for a process either."""
+    if _mode == "process":
+        _spare.refill()
+
+
 class _Worker:
     def __init__(self):
         # A bare environment: Relay's settings hold passwords, and the reader needs none of them.
@@ -123,7 +129,10 @@ class _Spare:
     def take(self) -> _Worker:
         with self.lock:
             w, self.worker = self.worker, None
-        return w if w is not None and w.alive else _Worker()
+        if w is None or not w.alive:
+            w = _Worker()
+        self.refill()  # now, not when this one is done: the next upload may be right behind
+        return w
 
     def refill(self) -> None:
         with self.lock:
@@ -158,7 +167,6 @@ def batch():
         _slots.release()
         if holder[0] is not None:
             holder[0].close()
-            _spare.refill()
 
 
 def _ask(op: str, path: str | Path) -> dict:

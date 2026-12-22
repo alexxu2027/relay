@@ -195,9 +195,19 @@ def test_only_known_modes():
 
 
 def test_a_ready_process_saves_the_wait(separate, files):
+    reader._spare.close()
+    reader.warm_up()
+    first = reader._spare.worker
+    assert first.alive
     with reader.batch():
         reader.extract_workbook(next(f for f in files if f.suffix == ".xlsx"))
-    deadline = time.time() + 30
-    while reader._spare.worker is None and time.time() < deadline:
-        time.sleep(0.05)
-    assert reader._spare.worker.alive
+        assert reader._current.get()[0] is first
+        # The next one is on its way while this one is still busy.
+        assert reader._spare.worker.alive and reader._spare.worker is not first
+    assert not first.alive
+
+
+def test_nothing_is_started_when_files_are_read_in_place(app):
+    reader._spare.close()
+    reader.warm_up()
+    assert reader._spare.worker is None

@@ -263,6 +263,7 @@ Alex asked for repeated review and improvement, with commits as needed. The scor
 - The brief after a long absence listed the oldest changes, left out the newest and didn't say so. It now lists the newest and counts the rest. The same goes for older notes.
 - An AI catching up no longer gets every item twice (107 KB down to 46 KB on the same large project). Drafts still come in full.
 - A page left open after signing out says so instead of just no longer updating.
+- Uploads no longer wait for the separate reader to start (about 1.5 to 2.5 seconds): one starts with Relay, and the next as soon as one is taken.
 - A full file reader says "try again in a minute"; a very slow attachment download is given up on after two minutes; search puts whole-word matches first.
 
 ## Next (needs people)

@@ -288,4 +288,8 @@ def run() -> None:
     port = int(os.environ.get("RELAY_API_PORT", "8000"))
     # No access log: it would write whole addresses, and some carry a one-time code after the "?".
     # Relay writes its own line for every request, without that part.
-    uvicorn.run(create_app(), host="127.0.0.1", port=port, access_log=False)
+    app = create_app()
+    from . import reader
+
+    reader.warm_up()
+    uvicorn.run(app, host="127.0.0.1", port=port, access_log=False)
