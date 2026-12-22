@@ -9,9 +9,13 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
+from relay_api import security
 from relay_api.config import load_settings
 from relay_api.main import create_app
 from relay_api.models import Base
+
+# The same password code, with less work per password: hundreds of test sign-ups add up.
+REAL_PASSWORD_COST, security._N = security._N, 2**10
 
 API_DIR = Path(__file__).resolve().parents[1]
 

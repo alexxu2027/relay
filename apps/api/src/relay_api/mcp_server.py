@@ -193,6 +193,22 @@ def build_mcp(app_state) -> FastMCP:
         return run(fn)
 
     @mcp.tool(annotations=READS)
+    def check_ready_to_send(project_id: str, file: str) -> dict[str, Any]:
+        """Is this deck or write-up ready to send? Runs the same check as the button on the page:
+        `stop` lists what makes it not ready (old numbers, model changes no teammate agreed with);
+        `look` lists things a person should look at. Report both, with the versions in `checked`.
+        Nothing here can be marked as fine by you; each has to be fixed or answered by a person."""
+
+        def fn(db, a):
+            from . import readiness
+
+            art = _artifact(db, a, project_id, file)
+            project, _ = svc._membership(db, a, project_id, "read")
+            return {"file": art.name} | readiness.check(db, app_state.storage, a, project, art)
+
+        return run(fn)
+
+    @mcp.tool(annotations=READS)
     def get_artifact_excerpt(
         project_id: str, file: str, version: int | None = None, locators: list[str] | None = None, contains: str | None = None
     ) -> dict[str, Any]:

@@ -155,6 +155,7 @@ class Artifact(Base):
     current_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     archived_at: Mapped[datetime | None] = mapped_column(TS)  # out of the list, checks and AI reads
+    ready_check: Mapped[dict | None] = mapped_column(JSONB)  # the last "ready to send" result, see readiness.py
     deleted_at: Mapped[datetime | None] = mapped_column(TS)
     deleted_by: Mapped[uuid.UUID | None] = mapped_column(ID, ForeignKey("users.id"))
     __table_args__ = (

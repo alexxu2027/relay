@@ -177,6 +177,26 @@
 <p class="muted" style="margin-top:10px">Matched by value, unit, year and nearby words, not by AI. Small whole numbers with no unit are left out.</p>
 {% endmacro %}
 
+{% macro ready_line(x, f, base) %}
+<li style="margin-top:6px">{% if x.kind == "number" %}<a href="/p/{{ state.project_id }}{{ base }}&amp;tab=numbers&amp;n={{ x.number }}">{{ x.text }}</a>.
+  {%- elif x.kind == "numbers" %}<a href="/p/{{ state.project_id }}{{ base }}&amp;tab=numbers&amp;show={{ x.status }}">{{ x.text }}</a>
+  {%- else %}{{ x.text }}{% endif %}
+  {% if x.kind == "unagreed" and can_write and not x.nobody_else and x.saved_by_id != user.id | string %}
+  <form method="post" action="/p/{{ state.project_id }}/files/{{ x.artifact_id }}/v/{{ x.version }}/agree" style="margin-top:4px"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Agree with version {{ x.version }}</button></form>
+  {% elif x.kind == "unagreed" and x.nobody_else %}<span class="muted">There's no teammate here who could.</span>{% endif %}</li>
+{% endmacro %}
+{% macro ready_tab(f, r, base) %}
+{% if not r %}<p class="muted" style="margin-top:12px">Press "Ready to send?" to look for old numbers, model changes nobody agreed with, open questions and more.</p>
+{% else %}
+{% if r.changed %}<div class="wb-why"><strong>Out of date.</strong> Since this check, {{ r.changed | join("; ") }}. Press "Ready to send?" to check again.</div>{% endif %}
+<p style="margin:12px 0 0; font-size:15px"><strong>{% if r.ready %}Nothing stands in the way{% else %}Not ready{% endif %}</strong></p>
+<p class="muted" style="margin:4px 0 0">Checked by {{ r.by }}, {{ r.at | when }}: {{ r.checked | join(", ") }}. {{ r.matches }} of {{ r.numbers }} numbers match the model.</p>
+{% if r.stop %}<h3 style="font-size:13px; margin:14px 0 0">Fix first</h3><ul style="margin:0; padding-left:18px; font-size:13px">{% for x in r.stop %}{{ ready_line(x, f, base) }}{% endfor %}</ul>{% endif %}
+{% if r.look %}<h3 style="font-size:13px; margin:14px 0 0">Worth a look</h3><ul style="margin:0; padding-left:18px; font-size:13px">{% for x in r.look %}{{ ready_line(x, f, base) }}{% endfor %}</ul>{% endif %}
+<p class="muted" style="margin-top:12px">This is a warning, not a lock: you can download the file either way. It can't tell whether the argument is right.</p>
+{% endif %}
+{% endmacro %}
+
 {% block layout %}
 <div class="wb">
   <header class="wb-top">
@@ -579,7 +599,10 @@
             {% elif not inspector.editing %}<button class="btn" type="submit">I'm editing this</button>{% endif %}
           </form>
           {% endif %}
+          {% if can_write and f.is_document %}<form method="post" action="/p/{{ state.project_id }}/files/{{ f.artifact_id }}/ready"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Ready to send?</button></form>{% endif %}
         </div>
+        {% if inspector.ready %}{% set r = inspector.ready %}
+        <p style="margin:8px 0 0; font-size:13px"><a href="/p/{{ state.project_id }}?{{ "view=" ~ view ~ "&" if view != "session" else "" }}file={{ f.artifact_id }}&amp;tab=ready"><span class="pill {{ 'grey' if r.changed else 'green' if r.ready else 'amber' }}">{% if r.changed %}ready check is out of date{% elif r.ready %}nothing stands in the way{% else %}not ready: {{ r.stop | length }} to fix{% endif %}</span></a></p>{% endif %}
         {% if can_write %}
         <details style="margin-top:10px">
           <summary>Upload a new version</summary>
@@ -641,6 +664,8 @@
       {% elif inspector.tab == "numbers" %}
         {% if numbers_error %}<p class="muted" style="margin-top:12px">{{ numbers_error }}</p>
         {% else %}{{ numbers_tab(f, base_q ~ "&tab=numbers") }}{% endif %}
+
+      {% elif inspector.tab == "ready" %}{{ ready_tab(f, inspector.ready, base_q) }}
 
       {% else %}
         {% for v in inspector.versions %}

@@ -301,7 +301,7 @@ def inspector(db, actor: svc.Actor, project_id: Any, artifact_id: str | None, ta
         art = next((a for a in arts if latest is not None and str(a.id) == latest.ref_id), None) or sorted(arts, key=lambda a: a.name)[0]
     ver = db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == art.current_version))
     info = svc._version_dict(db, art, ver)
-    tab = tab if tab in ("changes", "stale", "versions") or (tab == "numbers" and _is_document(art.name)) else "changes"
+    tab = tab if tab in ("changes", "stale", "versions") or (tab in ("numbers", "ready") and _is_document(art.name)) else "changes"
     places: list[dict] = []
     listed: set[tuple] = set()
     # Open checklists first. A closed one only adds what was ticked on it: its other places were
@@ -317,7 +317,13 @@ def inspector(db, actor: svc.Actor, project_id: Any, artifact_id: str | None, ta
                 listed.add((model, p["key"]))
                 places.append(p)
     analysis = ver.analysis or {}
+    ready = None
+    if _is_document(art.name):
+        from . import readiness
+
+        ready = readiness.last(db, project, art)
     return {
+        "ready": ready,
         "file": info | {"is_sheet": _is_sheet(art.name), "is_document": _is_document(art.name), "who": who(info["uploaded_by"], info["uploaded_via"])},
         "tab": tab,
         "changes": _changes(ver),

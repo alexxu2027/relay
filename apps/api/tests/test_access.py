@@ -202,3 +202,9 @@ def test_login_error_does_not_reveal_whether_email_exists(client, make_user):
     a = client.post("/v1/auth/login", json={"email": u.email, "password": "wrong password!"}).json()["message"]
     b = client.post("/v1/auth/login", json={"email": "nobody@example.com", "password": "wrong password!"}).json()["message"]
     assert a == b
+
+
+def test_real_passwords_are_slow_to_guess():
+    from conftest import REAL_PASSWORD_COST
+
+    assert REAL_PASSWORD_COST >= 2**14

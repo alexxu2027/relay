@@ -234,7 +234,9 @@ Not checked: a phone, a second real device, and real Claude at the permanent add
 
 Also fixed: a checklist that was only closed or replaced said "all fixed".
 
-Still to do: step 3 "Ready to send" check, step 4 phones.
+**Step 3, "Ready to send" check: done.** `readiness.py`, migration `f1b6d8e4a3c7`, ADR 0028, `tests/test_readiness.py`, AI tool `check_ready_to_send`. 425 tests pass.
+
+Still to do: step 4 phones.
 
 ## Next (needs people)
 

@@ -15,7 +15,7 @@ from markupsafe import Markup, escape
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import guard, lifecycle, provenance
+from . import guard, lifecycle, provenance, readiness
 from . import services as svc
 from . import workbench as wb
 from .analysis import _short as analysis_place
@@ -567,6 +567,16 @@ def file_delete(project_id: str, artifact_id: str, request: Request, name: str =
 def file_restore(project_id: str, artifact_id: str, request: Request, csrf: str = Form(""), db: Session = DB):
     hook = request.app.state.after_upload
     return _post(request, db, project_id, csrf, lambda a: lifecycle.restore_file(db, a, project_id, artifact_id, hook), "Restored.")
+
+
+@router.post("/p/{project_id}/files/{artifact_id}/ready")
+def ready_check(project_id: str, artifact_id: str, request: Request, csrf: str = Form(""), db: Session = DB):
+    def do(actor):
+        readiness.run(db, request.app.state.storage, actor, project_id, artifact_id)
+        view = dict(parse_qsl(urlparse(_return_to(request, project_id)).query)).get("view")
+        return RedirectResponse(f"/p/{project_id}?" + urlencode(({"view": view} if view else {}) | {"file": artifact_id, "tab": "ready"}), status_code=303)
+
+    return _post(request, db, project_id, csrf, do, "")
 
 
 @router.post("/p/{project_id}/files/{artifact_id}/source")
