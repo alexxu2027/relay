@@ -539,29 +539,46 @@ document.addEventListener("click", (e) => {
 // Live updates: when anything changes in the project, refresh the three panes in place.
 (function () {
   const url = "/p/{{ state.project_id }}/live";
-  let stamp = null, busy = false;
+  const home = "/p/{{ state.project_id }}", panes = ["wb-nav", "wb-timeline", "wb-inspector"];
+  let stamp = null, busy = false, waiting = {};
   async function tick() {
     if (document.hidden || busy) return;
     busy = true;
     try {
+      show();
       const r = await fetch(url, {credentials: "same-origin", cache: "no-store"});
       if (!r.ok) return;
       const s = (await r.json()).stamp;
-      if (stamp !== null && s !== stamp) await refresh();
+      if (stamp !== null && s !== stamp && !(await refresh())) return;  // try again next tick
       stamp = s;
     } catch (e) { /* offline for a moment; try again next tick */ }
     finally { busy = false; }
   }
-  async function refresh() {
-    const r = await fetch(location.pathname + location.search.replace(/([?&])(msg|err)=[^&]*/g, "$1"), {credentials: "same-origin", cache: "no-store"});
-    if (!r.ok) return;
-    const doc = new DOMParser().parseFromString(await r.text(), "text/html");
-    for (const id of ["wb-nav", "wb-timeline", "wb-inspector"]) {
-      const cur = document.getElementById(id), next = doc.getElementById(id);
-      if (!cur || !next || cur.contains(document.activeElement) || cur.querySelector("details[open]")) continue;
-      cur.innerHTML = next.innerHTML;
-      window.relayTimes(cur);
+  // Swap in the panes we have news for. One that's in use (you're typing, or have a form open)
+  // keeps its news until you're done.
+  function inUse(pane) {
+    const at = document.activeElement;
+    return pane.querySelector("details[open]") || (pane.contains(at) && at.matches("input, textarea, select"));
+  }
+  function show() {
+    for (const id of Object.keys(waiting)) {
+      const cur = document.getElementById(id);
+      if (cur && inUse(cur)) continue;
+      if (cur) { cur.innerHTML = waiting[id]; window.relayTimes(cur); }
+      delete waiting[id];
     }
+  }
+  async function refresh() {
+    if (location.pathname !== home) return true;  // showing a new invite link or token: leave it up
+    const r = await fetch(location.pathname + location.search.replace(/([?&])(msg|err)=[^&]*/g, "$1"), {credentials: "same-origin", cache: "no-store"});
+    if (!r.ok) return false;
+    const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+    for (const id of panes) {
+      const next = doc.getElementById(id);
+      if (next) waiting[id] = next.innerHTML;
+    }
+    show();
+    return true;
   }
   setInterval(tick, 4000);
   document.addEventListener("visibilitychange", tick);

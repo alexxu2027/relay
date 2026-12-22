@@ -43,7 +43,7 @@ def get_actor(request: Request, db: Session = DB) -> svc.Actor:
     token, from_cookie = bearer(request)
     if from_cookie and request.method not in ("GET", "HEAD", "OPTIONS"):
         sent = request.headers.get("x-csrf-token", "")
-        if not sent or not hmac.compare_digest(sent, request.cookies.get(CSRF_COOKIE, "")):
+        if not sent or not hmac.compare_digest(sent.encode(), request.cookies.get(CSRF_COOKIE, "").encode()):
             raise Unauthorized("Missing or invalid CSRF token.")
     client = request.headers.get("x-relay-client", "")
     via = "sync" if client == "sync" else ("web" if from_cookie else "api")

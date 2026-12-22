@@ -64,6 +64,11 @@ def _uuid(value: Any, what: str = "id") -> uuid.UUID:
         raise NotFound(PROJECT_NOT_FOUND if what == "project" else f"{what.capitalize()} not found.")
 
 
+def _utc_clock(dt: datetime) -> str:
+    """The database hands times back in the server's own time zone, so convert before saying UTC."""
+    return f"{dt.astimezone(timezone.utc):%H:%M} UTC"
+
+
 def _iso(dt: datetime | None) -> str | None:
     return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z") if dt else None
 
@@ -468,7 +473,17 @@ def upload_version(
     sha = security.payload_hash(data)
     if declared_sha256 and declared_sha256.lower() != sha:
         raise Invalid("Uploaded content does not match the declared SHA-256.")
-    art = db.scalar(select(Artifact).where(Artifact.project_id == project.id, Artifact.name == name).with_for_update())
+    # "model.xlsx" and "Model.xlsx" are the same file, as they are on Windows and Mac. The exact
+    # name wins, for projects that already hold both.
+    art = db.scalar(
+        select(Artifact)
+        .where(Artifact.project_id == project.id, func.lower(Artifact.name) == func.lower(name))
+        .order_by((Artifact.name == name).desc(), Artifact.created_at)
+        .limit(1)
+        .with_for_update()
+    )
+    if art is not None:
+        name = art.name
     current = 0 if art is None else art.current_version
     if expected_version is None:
         raise Invalid("expected_version is required (0 for a new file).", {"current_version": current})
@@ -481,7 +496,12 @@ def upload_version(
         if latest is not None:
             who = ai_label(db.get(User, latest.uploaded_by).display_name, latest.uploaded_via)
             why = f' Their reason: "{_clip(latest.note, 200).rstrip(".")}."' if latest.note else ""
-            msg = (f"Nothing was saved: {who} saved {name} v{current} at {latest.created_at:%H:%M} UTC, after the v{expected_version} you started from.{why} "
+            what = f"{who} saved {name} v{current} at {_utc_clock(latest.created_at)}"
+            if expected_version > 0:
+                what += f", after the v{expected_version} you started from"
+            else:
+                what = f"{name} is already in this project. {what}"
+            msg = (f"Nothing was saved: {what}.{why} "
                    f"Open v{current}, redo your change on it, and save again.")
         else:
             msg = f"Nothing was saved: {name} is new here, so start from version 0."
@@ -627,7 +647,7 @@ def claim_editing(db: Session, actor: Actor, project_id: Any, artifact_id: Any, 
     if claim is not None and claim.user_id != actor.user.id:
         holder = db.get(User, claim.user_id)
         raise Conflict(
-            f"{holder.display_name} is editing {art.name} (since {claim.since:%H:%M} UTC).",
+            f"{holder.display_name} is editing {art.name} (since {_utc_clock(claim.since)}).",
             {"editing_by": holder.display_name, "since": _iso(claim.since)},
         )
     if claim is None:

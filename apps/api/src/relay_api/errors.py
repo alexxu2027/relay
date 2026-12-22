@@ -54,3 +54,7 @@ class Invalid(AppError):
 
 
 PROJECT_NOT_FOUND = "Project not found."
+
+
+# The database refused a value: a number far too large, or a character no text can hold.
+UNSTORABLE = "That has a number or character Relay can't store. Nothing was saved."

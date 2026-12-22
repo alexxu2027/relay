@@ -86,7 +86,7 @@ def _render(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLRe
 
 def _check_csrf(request: Request, sent: str) -> None:
     cookie = request.cookies.get(CSRF_COOKIE, "")
-    if not cookie or not sent or not hmac.compare_digest(cookie, sent):
+    if not cookie or not sent or not hmac.compare_digest(cookie.encode(), sent.encode()):
         raise Unauthorized("Your session form expired. Reload the page and try again.")
 
 
@@ -174,7 +174,7 @@ def signup_post(
 @router.post("/logout")
 def logout_post(request: Request, csrf: str = Form(""), db: Session = DB):
     actor = _actor(request, db)
-    if actor is not None and hmac.compare_digest(request.cookies.get(CSRF_COOKIE, ""), csrf):
+    if actor is not None and hmac.compare_digest(request.cookies.get(CSRF_COOKIE, "").encode(), csrf.encode()):
         svc.logout(db, actor)
     resp = RedirectResponse("/login", status_code=303)
     resp.delete_cookie(SESSION_COOKIE)
@@ -256,6 +256,8 @@ def _return_to(request: Request, project_id: str) -> str:
     """After a form on the project page, go back to the view, file and tab the person was on."""
     ref = urlparse(request.headers.get("referer", ""))
     base = f"/p/{project_id}"
+    if ref.path in (f"{base}/invite", f"{base}/tokens"):  # the page showing a new link or token
+        return f"{base}?view=setup"
     if ref.path == base and (not ref.netloc or ref.netloc == request.url.netloc):
         q = [(k, v) for k, v in parse_qsl(ref.query) if k in ("view", "file", "tab")]
         return base + (f"?{urlencode(q)}" if q else "")
@@ -413,6 +415,14 @@ def review(
 @router.post("/p/{project_id}/editing/{artifact_id}")
 def editing(project_id: str, artifact_id: str, request: Request, release: bool = Form(False), csrf: str = Form(""), db: Session = DB):
     return _post(request, db, project_id, csrf, lambda a: svc.claim_editing(db, a, project_id, artifact_id, release), "Saved.")
+
+
+@router.get("/p/{project_id}/invite")
+@router.get("/p/{project_id}/tokens")
+def back_to_setup(project_id: str):
+    """The page that shows a new link or token lives at the form's address. Opening that address
+    again (from the address bar or history) goes to the setup view instead of "Not found"."""
+    return RedirectResponse(f"/p/{quote(project_id)}?view=setup", status_code=303)
 
 
 @router.post("/p/{project_id}/invite")
@@ -655,3 +665,8 @@ def invite_accept(token: str, request: Request, csrf: str = Form(""), db: Sessio
     except AppError as e:
         db.rollback()
         return _back("/", err=e.message)
+
+
+def error_page(request: Request, status: int, message: str) -> HTMLResponse:
+    """An error for a person in a browser: a normal Relay page, not raw JSON."""
+    return _render(request, "error.html", {"user": None, "message": message}, status=status)

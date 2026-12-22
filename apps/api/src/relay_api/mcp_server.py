@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import time
 from pathlib import Path
 from typing import Any
@@ -21,12 +22,15 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from sqlalchemy import select
+from sqlalchemy.exc import DataError
 
 from . import filelinks, guard
 from . import services as svc
-from .errors import AppError, Conflict, Forbidden, NotFound
+from .errors import UNSTORABLE, AppError, Conflict, Forbidden, NotFound
 from .models import Artifact, LogItem
 from .oauth import SCOPES, RelayOAuthProvider
+
+log = logging.getLogger("relay")
 
 INSTRUCTIONS = (
     "Relay holds a shared project: current files and their versions, a log of decisions, "
@@ -104,12 +108,22 @@ def build_mcp(app_state) -> FastMCP:
             return guard.protect(out) if isinstance(out, dict) else out
         except AppError as exc:
             raise ToolError(guard.clean(exc.message)) from exc
+        except ToolError:
+            raise
+        except DataError as exc:
+            raise ToolError(UNSTORABLE) from exc
+        except Exception as exc:
+            # Never pass on the raw error: it can hold SQL and other internals.
+            log.error("connector tool failed: %s", type(exc).__name__, exc_info=exc)
+            raise ToolError("Something went wrong on Relay's side. Nothing was saved.") from exc
 
     def _artifact(db, actor, project_id: str, file: str) -> Artifact:
         state = svc.get_state(db, actor, project_id)  # access check
-        for f in state["files"]:
-            if file in (f["artifact_id"], f["name"]) or f["name"].lower() == file.lower():
-                return db.get(Artifact, svc._uuid(f["artifact_id"]))
+        files = state["files"]
+        hit = next((f for f in files if file in (f["artifact_id"], f["name"])), None) or next(
+            (f for f in files if f["name"].lower() == file.lower()), None)
+        if hit:
+            return db.get(Artifact, svc._uuid(hit["artifact_id"]))
         raise NotFound(f"No file named {file!r} in this project. Files: {', '.join(f['name'] for f in state['files']) or 'none'}.")
 
     @mcp.tool(annotations=READS)
@@ -325,9 +339,9 @@ def build_mcp(app_state) -> FastMCP:
 
         def fn(db, a):
             name = svc.clean_filename(file)
-            for f in svc.get_state(db, a, project_id)["files"]:  # match an existing file's exact name
-                if f["name"].lower() == name.lower():
-                    name = f["name"]
+            names = [f["name"] for f in svc.get_state(db, a, project_id)["files"]]
+            if name not in names:  # match an existing file's exact name
+                name = next((n for n in names if n.lower() == name.lower()), name)
             project, _ = svc._membership(db, a, project_id, "write")  # fail now, not at upload time
             svc.replaceable_items(db, project, replaces)
             if content_base64 is None:

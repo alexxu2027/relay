@@ -213,6 +213,19 @@ with real Claude is next (`docs/file-experiment.md`).
 - **Pilot:** `docs/pilot-guide.md` (for the teammate) and `docs/pilot-session.md` (for the host).
 - Pages clicked through in Chrome under the new page rules: login, warnings, posting, live refresh, invite, copy brief, connect. That found one gap, now fixed: the brief people copy for an unconnected AI had no guard label or warning.
 
+## 2026-12-22: self-check of the running app
+
+Used the live site in the owner's Chrome, and a throwaway local copy for rough input, two people at once and a connector (130 checks). Fixed, with tests in `tests/test_selfcheck.py` (343 tests pass):
+
+- Every form dropped you back on the shared session with another file selected. `Referrer-Policy: no-referrer` kept real browsers from sending the address `_return_to` needs; it is now `same-origin`.
+- A pane in use (typing, or a form open) skipped a live update and never caught up. It now catches up when you finish.
+- "Saved at 00:09 UTC" showed the server's local time. Now really UTC.
+- `model.xlsx` and `Model.xlsx` could both exist, and an AI's save could then go to the wrong one. Names now match without regard to capitals.
+- Odd input (NUL characters, huge numbers) crashed, and connector errors showed SQL. Both now give a plain message.
+- People saw raw JSON or bare text for errors. Browsers now get a normal page; programs still get JSON.
+
+Not checked: a phone, a second real device, and real Claude at the permanent address.
+
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).

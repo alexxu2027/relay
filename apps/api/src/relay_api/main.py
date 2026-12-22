@@ -7,25 +7,37 @@ import time
 import uuid
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import DataError
+from starlette.exceptions import HTTPException
 
 from . import services as svc
 from .api import router as api_router
 from .config import Settings, load_settings
 from .db import make_engine, make_sessionmaker, session_scope, transaction
-from .errors import AppError, TooMany
+from .errors import UNSTORABLE, AppError, TooMany
 from .storage import ObjectMissing, StorageError, make_storage
 
 log = logging.getLogger("relay")
 
 
-def _envelope(status: int, code: str, message: str, request: Request, details: dict | None = None) -> JSONResponse:
+def _envelope(status: int, code: str, message: str, request: Request, details: dict | None = None) -> Response:
+    if _is_browser(request):
+        from .web import error_page
+
+        return error_page(request, status, message)
     return JSONResponse(
         status_code=status,
         content={"code": code, "message": message, "request_id": request.state.request_id, "details": details or {}},
     )
+
+
+def _is_browser(request: Request) -> bool:
+    """Someone opening a page or sending a form, not a program calling the API or the connector."""
+    return "text/html" in request.headers.get("accept", "") and not request.url.path.startswith(("/v1/", "/mcp"))
 
 
 def _docs(settings: Settings) -> dict:
@@ -136,11 +148,16 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
             app.state.stats.record(500)
             log_request(request, 500, started)
             raise  # the catch-all handler below turns it into a clean 500
+        if response.status_code == 404 and response.headers.get("content-type", "").startswith("text/plain") and _is_browser(request):
+            # The connector is mounted last and answers every unknown address with bare text.
+            response = _envelope(404, "not_found", "There's no page at this address.", request)
         app.state.stats.record(response.status_code)
         log_request(request, response.status_code, started)
         response.headers["X-Request-Id"] = request.state.request_id
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        # Relay's own pages need the address you came from, to return you to the same view and
+        # file after a form. Other sites never get it.
+        response.headers["Referrer-Policy"] = "same-origin"
         response.headers["X-Frame-Options"] = "DENY"
         if settings.base_url.startswith("https://"):
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
@@ -176,7 +193,20 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         fields = [".".join(str(p) for p in e.get("loc", [])) for e in exc.errors()]
-        return _envelope(422, "invalid", "Request is not valid.", request, {"fields": fields})
+        text = "Something was missing or wrong in that form or link. Go back and try again." if _is_browser(request) else "Request is not valid."
+        return _envelope(422, "invalid", text, request, {"fields": fields})
+
+    @app.exception_handler(DataError)
+    async def unstorable(request: Request, exc: DataError):
+        log.warning("request %s had a value the database can't hold", request.state.request_id)
+        return _envelope(422, "invalid", UNSTORABLE, request)
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException):
+        if not _is_browser(request):
+            return await http_exception_handler(request, exc)
+        text = "There's no page at this address." if exc.status_code in (404, 405) else str(exc.detail)
+        return _envelope(exc.status_code, "error", text, request)
 
     @app.get("/health")
     def health():
