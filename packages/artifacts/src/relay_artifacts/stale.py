@@ -15,7 +15,7 @@ from typing import Any
 
 from .diff import CellChange
 from .extract import DocBlock, WorkbookCells, with_headings
-from .numbers import CellMeaning, Mention, find_numbers, label_words, meaning_from_label, meaning_of, mentions_topic, rounds_to, same_number, years_in
+from .numbers import CellMeaning, Mention, find_numbers, label_words, meaning_from_label, meaning_of, mentions_topic, only_weakly, rounds_to, same_number, years_in
 
 SNIPPET = 70
 
@@ -115,6 +115,10 @@ def find_stale_references(
             for c, n, m in current
             if c.locator != ch.locator and m.kind == meaning.kind and same_number(n * m.scale, old * meaning.scale)
         ]
+        # Documents write a loss of 45 as "$45m", "($45m)" or "-$45m", so only the size is compared.
+        turned = old * new < 0
+        old, now_is = abs(old), new if turned else abs(new)
+        new = abs(new)
         words = label_words(ch.label)
         base, slack = old * meaning.scale, abs(old * meaning.scale) * 0.06 + 1e-9
         for block, text, text_years, mentions in read:
@@ -138,9 +142,11 @@ def find_stale_references(
                 elif how == "rounded":
                     confidence = "review"
                     reason = f"Looks like the old value of {ch.locator}, rounded."
-                elif not on_topic:
+                elif not on_topic or only_weakly(text, words):
                     confidence = "review"
                     reason = f"Same number as the old value of {ch.locator}, but the words around it don't say it's that."
+                if turned and confidence == "definite":
+                    confidence, reason = "review", f"{ch.locator} went from {'a minus to a plus' if now_is > 0 else 'a plus to a minus'}, so the words around it may need to change too."
                 if still_current:
                     others_for_year = [c for c, m in still_current if text_years and (m.years & text_years)]
                     if others_for_year:
@@ -166,7 +172,7 @@ def find_stale_references(
                         label=ch.label,
                         old_value=ch.old_value,
                         new_value=ch.new_value,
-                        suggested=_format(new, meaning),
+                        suggested=_format(now_is, meaning),
                         confidence=confidence,
                         reason=reason,
                         start=mention.start,

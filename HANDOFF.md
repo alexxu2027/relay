@@ -266,6 +266,8 @@ Alex asked for repeated review and improvement, with commits as needed. The scor
 - Uploads no longer wait for the separate reader to start (about 1.5 to 2.5 seconds): one starts with Relay, and the next as soon as one is taken.
 - A full file reader says "try again in a minute"; a very slow attachment download is given up on after two minutes; search puts whole-word matches first.
 
+**Round 5, finding out-of-date numbers: done.** `packages/artifacts/tests/test_phrasing.py`. Tried on 56 new lines of the kind people write. Negative numbers were never flagged: a free cash flow of -45 that became -62 went unnoticed. They are now, however they're written. Also understood now: "18 percent", "15 turns", "$(45)m", and FCF for free cash flow. "Ticket prices average $62" is no longer taken for the target price without asking. Compared on the real Sphere files (two model versions, four documents): the same places flagged as before, none new.
+
 ## Next (needs people)
 
 - Alex: turn on two-step sign-in at `/account`; say which ChatGPT plan to test with; pick a mail service (or leave email off).

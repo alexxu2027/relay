@@ -25,9 +25,9 @@ _SUFFIX_SCALE = {
 
 NUMBER_RE = re.compile(
     r"(?<![\w.])"
-    r"(?P<cur>\$)?\s?"
+    r"(?:(?P<cur>\$)\s?\(?|\s?)"  # also "$(45)m"
     r"(?P<num>\d{1,3}(?:,\d{3})+|\d+)(?:\.(?P<dec>\d+))?"
-    r"(?:\s?(?P<suf>%|x\b|bn\b|billion\b|mm\b|mn\b|m\b|million\b|b\b|k\b|thousand\b))?",
+    r"(?:\)?\s?(?P<suf>%|percent\b|per\scent\b|pct\b|x\b|turns\b|bn\b|billion\b|mm\b|mn\b|m\b|million\b|b\b|k\b|thousand\b))?",
     re.IGNORECASE,
 )
 
@@ -60,9 +60,9 @@ def find_numbers(text: str) -> list[Mention]:
         raw = m.group("num")
         num = float(raw.replace(",", "") + ("." + m.group("dec") if m.group("dec") else ""))
         suf = (m.group("suf") or "").lower()
-        if suf == "%":
+        if suf in ("%", "percent", "pct") or suf.startswith("per"):
             kind, value = "percent", num
-        elif suf == "x":
+        elif suf in ("x", "turns"):
             kind, value = "multiple", num
         else:
             value = num * _SUFFIX_SCALE.get(suf, 1.0)
@@ -72,7 +72,7 @@ def find_numbers(text: str) -> list[Mention]:
             continue
         out.append(
             Mention(
-                text=m.group(0).strip(),
+                text=re.sub(r"[()]", "", m.group(0)).strip(),
                 start=m.start(),
                 end=m.end(),
                 value=value,
@@ -178,7 +178,23 @@ def label_words(label: str) -> set[str]:
     words = {w for w in re.findall(r"[a-z]{4,}", label.lower()) if w not in _GENERIC}
     # Short names such as AOI, EPS or FCF say the most, so they count too.
     words |= {w.lower() for w in re.findall(r"\b[A-Z]{3}\b", label)} - {"usd", "yoy", "jan", "dec"}
-    return {w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words}  # "shares" also matches "share count"
+    words = {w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words}  # "shares" also matches "share count"
+    low = " ".join(label.lower().split())
+    for names in _SAME_THING:
+        if any(re.search(r"\b" + re.escape(n) + r"\b", low) for n in names):
+            words |= set(names)
+    return words
+
+
+# Said in full in a model and in short in a deck, or the other way round.
+_SAME_THING = (("free cash flow", "fcf"), ("earnings per share", "eps"), ("target price", "price target"), ("share price", "stock price"))
+# On its own this says little: a target price and a ticket price are both a price.
+_WEAK = {"price"}
+
+
+def only_weakly(text: str, words: set[str]) -> bool:
+    """The text shares nothing with the label but a word like "price", though the label says more."""
+    return bool(words - _WEAK) and not mentions_topic(text, words - _WEAK)
 
 
 def topic_score(text: str, words: set[str]) -> int:
