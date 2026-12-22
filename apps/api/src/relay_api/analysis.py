@@ -65,6 +65,8 @@ def _short(locator: str) -> str:
     if part == "speaker notes":
         return f"{slide} speaker notes"
     cell = _TABLE_CELL.search(part)
+    if cell and part[: cell.start()].endswith(" chart"):
+        return f"{slide} chart, point {int(cell.group(1)) - 1} of series {int(cell.group(2)) - 1}"
     if cell:
         return f"{slide} table row {cell.group(1)}, column {cell.group(2)}"
     return slide

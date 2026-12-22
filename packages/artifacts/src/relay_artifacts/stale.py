@@ -123,7 +123,7 @@ def find_stale_references(
         base, slack = old * meaning.scale, abs(old * meaning.scale) * 0.06 + 1e-9
         for block, text, text_years, mentions in read:
             for mention in mentions:
-                if abs(mention.value - base) > slack and not same_number(mention.value, old):
+                if abs(mention.value - base) > slack and abs(mention.value - old) > old * 0.06 + 1e-9:
                     continue  # quick look at the size first; the careful rules follow
                 on_topic = mentions_topic(text, words)
                 if not _kinds_compatible(mention, meaning, on_topic):
@@ -131,6 +131,8 @@ def find_stale_references(
                 how = _value_match(mention, old, meaning)
                 if how is None and on_topic and rounds_to(mention, old * meaning.scale) and not rounds_to(mention, new * meaning.scale):
                     how = "rounded"
+                if how is None and on_topic and meaning.scale != 1 and mention.kind == "plain" and rounds_to(mention, old) and not rounds_to(mention, new):
+                    how = "unscaled"  # "207" in a chart or table, 206.95 in a model kept in millions
                 if how is None:
                     continue
                 if meaning.years and text_years and not (meaning.years & text_years):

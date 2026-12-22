@@ -150,6 +150,63 @@ def extract_workbook(path: str | Path) -> WorkbookCells:
     return out
 
 
+MAX_POINTS = 40  # a longer line is a price history, not numbers somebody checks one by one
+
+
+def _charts(shape) -> tuple[list[tuple[int, int, str]], bool]:
+    """The numbers behind a PowerPoint chart, laid out like a table: categories down the side,
+    series names along the top. Also whether all of it could be read."""
+    out: list[tuple[int, int, str]] = []
+    whole = True
+    try:
+        chart = shape.chart
+        if chart.has_title and chart.chart_title.has_text_frame and chart.chart_title.text_frame.text.strip():
+            out.append((1, 1, chart.chart_title.text_frame.text.strip()))
+        named: set[int] = set()
+        row0 = col = 1
+        for plot in chart.plots:
+            names = [str(c).strip() for c in plot.categories]
+            if not names or len(names) > MAX_POINTS:
+                whole = False
+                continue
+            rows_used = False
+            for series in plot.series:
+                look = series._element.find("{*}spPr")
+                if look is not None and look.find("{*}noFill") is not None:
+                    continue  # the invisible part that holds up a waterfall's floating bars
+                cells = [(i, _chart_number(series, v)) for i, v in enumerate(series.values) if isinstance(v, (int, float)) and v]
+                if not cells:
+                    continue
+                rows_used, col = True, col + 1
+                out.append((row0, col, series.name or ""))
+                out += [(row0 + 1 + i, col, text) for i, text in cells]
+            if rows_used and row0 not in named:
+                named.add(row0)
+                out += [(row0 + 1 + i, 1, n) for i, n in enumerate(names) if n and not re.fullmatch(r"\d{5}(\.\d+)?", n)]  # not a date's serial number
+                row0 += 1 + len(names)
+    except Exception:  # a kind of chart python-pptx doesn't know
+        whole = False
+    return [(r, c, t) for r, c, t in out if t], whole and bool(out)
+
+
+def _chart_number(series, value: float) -> str:
+    """A chart keeps bare numbers; the label's format says what they are ("$#,##0", "0%")."""
+    formats = series._element.xpath("./c:dLbls/c:numFmt/@formatCode | ../c:dLbls/c:numFmt/@formatCode | ./c:val//c:formatCode/text()")
+    # A percent label on a pie shows the share of the whole, not the value.
+    pie = series._element.getparent().tag.endswith(("pieChart", "doughnutChart", "ofPieChart", "pie3DChart"))
+    percent = any("%" in f for f in formats) and not pie
+    if percent:
+        value *= 100
+    text = f"{abs(value):,.2f}".rstrip("0").rstrip(".")
+    if percent:
+        text += "%"
+    else:
+        dollar = next((f for f in formats if "$" in f), "")
+        unit = next((m[1] for f in formats if (m := re.search(r'(?:"\s*|\\)(x|bn|mm|m|k|b)\b', f, re.IGNORECASE))), "")
+        text = ("$" if dollar else "") + text + unit
+    return f"-{text}" if value < 0 else text
+
+
 def _pptx_blocks(path: Path) -> list[DocBlock]:
     from pptx import Presentation
     from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -172,6 +229,8 @@ def _pptx_blocks(path: Path) -> list[DocBlock]:
                         text = cell.text.strip()
                         if text:
                             blocks.append(DocBlock(path.name, f"slide {slide_no}, {name} r{r}c{c}", text))
+            if getattr(shape, "has_chart", False) and shape.has_chart:
+                blocks.extend(DocBlock(path.name, f"slide {slide_no}, {name} chart r{r}c{c}", text) for r, c, text in _charts(shape)[0])
 
     prs = Presentation(str(path))
     for i, slide in enumerate(prs.slides, 1):
@@ -198,7 +257,46 @@ def _docx_blocks(path: Path) -> list[DocBlock]:
                 text = cell.text.strip()
                 if text:
                     blocks.append(DocBlock(path.name, f"table {t} r{r}c{c}", text))
+    blocks += _docx_edges(doc, path.name)
     return blocks
+
+
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _docx_edges(doc, name: str) -> list[DocBlock]:
+    """What sits outside the running text: text boxes, headers, footers and notes. A price target
+    in a page header is easy to forget."""
+    from docx.oxml import parse_xml
+
+    def lines(root, skip_boxes: bool = False):
+        for p in root.iter(f"{_W}p"):
+            up = [a.tag for a in p.iterancestors()]
+            if any(t.endswith("}Fallback") for t in up):
+                continue  # Word stores a text box twice, for older versions
+            if skip_boxes and f"{_W}txbxContent" in up:
+                continue
+            text = "".join(t.text or "" for t in p.iter(f"{_W}t") if skip_boxes is False or not any(a.tag == f"{_W}txbxContent" for a in t.iterancestors())).strip()
+            if text:
+                yield text
+
+    out: list[DocBlock] = []
+    seen: set[str] = set()
+    for n, box in enumerate((b for b in doc.element.body.iter(f"{_W}txbxContent") if not any(a.tag.endswith("}Fallback") for a in b.iterancestors())), 1):
+        out += [DocBlock(name, f"text box {n}, line {i}", t) for i, t in enumerate(lines(box), 1)]
+    for part in sorted(doc.part.package.iter_parts(), key=lambda p: str(p.partname)):
+        m = re.fullmatch(r"/word/(header|footer|footnotes|endnotes)(\d*)\.xml", str(part.partname))
+        if m is None:
+            continue
+        what = {"footnotes": "footnote", "endnotes": "endnote"}.get(m[1], m[1])
+        for text in lines(parse_xml(part.blob)):
+            if what in ("header", "footer"):
+                if (what, text) in seen:
+                    continue  # the same header again for another section
+                seen.add((what, text))
+            k = sum(1 for b in out if b.locator.startswith(f"{what} line ")) + 1
+            out.append(DocBlock(name, f"{what} line {k}", text))
+    return out
 
 
 def _text_blocks(path: Path) -> list[DocBlock]:
@@ -239,7 +337,8 @@ def unread_parts(path: str | Path) -> list[str]:
                 elif s.shape_type in (T.PICTURE, T.LINKED_PICTURE):
                     found.setdefault("picture", []).append(n)
                 elif getattr(s, "has_chart", False) and s.has_chart:
-                    found.setdefault("chart", []).append(n)
+                    if not _charts(s)[1]:
+                        found.setdefault("chart", []).append(n)
                 elif s._element.tag.endswith("}graphicFrame") and not getattr(s, "has_table", False):
                     found.setdefault("diagram or embedded object", []).append(n)
 
@@ -253,18 +352,13 @@ def unread_parts(path: str | Path) -> list[str]:
     if ext == ".docx":
         out = []
         with zipfile.ZipFile(path) as z:
-            names = z.namelist()
             body = z.read("word/document.xml").decode("utf-8", "replace")
             for what, n in (
                 ("picture", len(re.findall(r"<pic:pic[ >]", body))),
                 ("chart", len(re.findall(r"<c:chart[ >]", body))),
-                ("text box", len(re.findall(r"<wps:txbx[ >]", body))),
             ):
                 if n:
                     out.append(f"{n} {_plural(what, n)}")
-            for what, pat in (("headers and footers", r"word/(header|footer)\d*\.xml"), ("footnotes", r"word/(foot|end)notes\.xml")):
-                if any(re.fullmatch(pat, n) and re.search(r"<w:t[ >][^<]*\d", z.read(n).decode("utf-8", "replace")) for n in names):
-                    out.append(f"numbers in {what}")
         return out
     return []
 
@@ -272,7 +366,7 @@ def unread_parts(path: str | Path) -> list[str]:
 def _plural(what: str, n: int) -> str:
     if n == 1:
         return what
-    return {"text box": "text boxes", "diagram or embedded object": "diagrams or embedded objects"}.get(what, what + "s")
+    return {"diagram or embedded object": "diagrams or embedded objects"}.get(what, what + "s")
 
 
 _TABLE_CELL = re.compile(r"^(?P<base>.* )r(?P<r>\d+)c(?P<c>\d+)$")
@@ -285,5 +379,7 @@ def with_headings(blocks: list[DocBlock]) -> dict[str, str]:
     for b in blocks:
         t = _TABLE_CELL.match(b.locator)
         heads = [text.get(f"{t['base']}r{t['r']}c1", ""), text.get(f"{t['base']}r1c{t['c']}", "")] if t else []
+        if t and t["base"].endswith(" chart "):  # a chart's title says what all of it is about
+            heads.append(text.get(f"{t['base']}r1c1", ""))
         out[b.locator] = " | ".join(dict.fromkeys(h for h in [b.text, *heads] if h))
     return out

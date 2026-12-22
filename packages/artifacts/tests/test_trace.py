@@ -147,16 +147,15 @@ def test_a_rounded_old_number_is_found(tmp_path):
 
 def test_parts_that_are_not_read_are_named(tmp_path):
     from pptx import Presentation
-    from pptx.chart.data import CategoryChartData
+    from pptx.chart.data import XyChartData
     from pptx.enum.chart import XL_CHART_TYPE
     from pptx.util import Inches
 
     prs = Presentation()
     s = prs.slides.add_slide(prs.slide_layouts[5])
-    cd = CategoryChartData()
-    cd.categories = ["a"]
-    cd.add_series("s", (1,))
-    s.shapes.add_chart(XL_CHART_TYPE.PIE, Inches(1), Inches(1), Inches(3), Inches(3), cd)
+    cd = XyChartData()
+    cd.add_series("s").add_data_point(1, 2)
+    s.shapes.add_chart(XL_CHART_TYPE.XY_SCATTER, Inches(1), Inches(1), Inches(3), Inches(3), cd)
     prs.save(tmp_path / "d.pptx")
     assert unread_parts(tmp_path / "d.pptx") == ["1 chart (slide 1)"]
 

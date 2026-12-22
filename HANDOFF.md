@@ -270,6 +270,8 @@ Alex asked for repeated review and improvement, with commits as needed. The scor
 
 **Round 6, inserted rows: done.** `relay_artifacts/align.py`, ADR 0032, `packages/artifacts/tests/test_moved_rows.py`. After one inserted row, Relay reported every cell below it as changed, flagged correct numbers and missed real changes. Rows, columns and renamed sheets are now matched first. Checked with files Excel itself changed, from a copy of the real Sphere model: inserted rows went from 2,537 reported changes to only the real ones. The false "may not be recalculated" warnings are gone too (864 of them after changing one input).
 
+**Round 7, charts and page headers: done.** `extract.py` (`_charts`, `_docx_edges`), `packages/artifacts/tests/test_outside_the_text.py`. PowerPoint charts, and headers, footers, notes and text boxes in Word, are now checked for old numbers. On the real Sphere files this found a page header and two chart entries in the older versions that still had the old price target; the current versions are fine.
+
 ## Next (needs people)
 
 - Alex: turn on two-step sign-in at `/account`; say which ChatGPT plan to test with; pick a mail service (or leave email off).
