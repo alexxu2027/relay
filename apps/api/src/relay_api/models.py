@@ -48,6 +48,27 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(100))
     password_hash: Mapped[str] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    # Two-step sign-in is on once two_step_since is set; a secret alone means setup was started.
+    totp_secret: Mapped[str | None] = mapped_column(String(64))
+    two_step_since: Mapped[datetime | None] = mapped_column(TS)
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger)
+    recovery_codes: Mapped[list | None] = mapped_column(JSONB(none_as_null=True))  # SHA-256 hashes, unused ones only
+    email_confirmed_at: Mapped[datetime | None] = mapped_column(TS)
+    confirm_email: Mapped[bool] = mapped_column(Boolean, default=False)  # must confirm before signing in
+
+
+class AccountLink(Base):
+    """One-time links and the pause between password and code. Only a hash is stored."""
+
+    __tablename__ = "account_links"
+    id: Mapped[uuid.UUID] = mapped_column(ID, primary_key=True, default=new_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # login | reset | confirm
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(TS)
+    used_at: Mapped[datetime | None] = mapped_column(TS)
+    __table_args__ = (CheckConstraint("kind in ('login','reset','confirm')", name="ck_account_link_kind"),)
 
 
 class AuthToken(Base):

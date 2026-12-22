@@ -37,6 +37,25 @@ Files are stored under their SHA-256 hash and checked against it on every read. 
 
 Run it by hand with `uv run relay-admin cleanup` (add `--dry-run` to only count). It deletes: OAuth requests past expiry; OAuth codes 1 day after expiry or use; refresh tokens, sessions and access tokens 7 days after expiry or revocation (an access token still linked to a live refresh token is kept); invites 30 days after expiry or use; expired editing claims; repeat-request records older than 30 days. It never deletes users, projects, file versions, log items, events or receipts. The app's own timer also empties the trash: projects and files deleted more than 30 days ago (ADR 0026).
 
+## Email
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `RELAY_MAIL` | `off` | `smtp` sends password resets and asks new accounts to confirm their email. `file` writes messages to a folder instead, for development. |
+| `RELAY_MAIL_FROM` | none | Sender, such as `Relay <relay@example.com>`. Required for `smtp`. |
+| `RELAY_SMTP_HOST`, `RELAY_SMTP_PORT` | none, `587` | The mail service. The connection is always encrypted (port 465 from the start, others with STARTTLS). |
+| `RELAY_SMTP_USER`, `RELAY_SMTP_PASSWORD` | none | Sign-in for the mail service. |
+| `RELAY_MAIL_DIR` | `var/mail` | Folder for `file`. |
+
+While email is off, run these on the server:
+
+- `uv run relay-admin reset-link --email <email> --address <public address>` prints a one-time link for a new password.
+- `uv run relay-admin two-step-off --email <email>` is for someone who lost both their phone and their recovery codes. Make sure it is really them.
+
+## Reading files
+
+`RELAY_READER` is `process` (default): uploaded files are read in a separate, restricted process. `inline` reads them inside the app, without that protection.
+
 ## Rate limits and quotas (S3)
 
 | Setting | Default | Meaning |
@@ -50,7 +69,7 @@ Built-in request limits (in `relay_api/ratelimit.py`):
 
 | Door | Limit | Counted per |
 |---|---|---|
-| Log in, sign up | 10 a minute | address |
+| Log in, sign up, reset a password, change account settings | 10 a minute | address |
 | OAuth (register, authorize, token, consent) | 30 a minute | address |
 | Uploads | 60 an hour | login or token |
 | Everything else | 300 a minute | login or token |

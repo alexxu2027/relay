@@ -1,22 +1,48 @@
 {% extends "base.html" %}
-{% block title %}{{ "Sign up" if mode == "signup" else "Log in" }} - Relay{% endblock %}
+{% set titles = {"signup": "Create your account", "login": "Log in", "code": "Enter your code", "forgot": "Forgot your password?",
+                 "forgot_sent": "Check your email", "reset": "Choose a new password", "confirm": "Confirm your email", "confirm_sent": "Check your email"} %}
+{% block title %}{{ "Sign up" if mode == "signup" else titles[mode] }} - Relay{% endblock %}
 {% block content %}
 <div style="max-width:420px;margin:24px auto;">
-  <h1>{{ "Create your account" if mode == "signup" else "Log in" }}</h1>
-  <form method="post" action="/{{ mode }}">
+  <h1>{{ titles[mode] }}</h1>
+  {% if mode == "forgot_sent" %}
+  <p>If there's an account with that address, a link to choose a new password is on its way. It works for one hour. Look in your spam folder too.</p>
+  <p><a href="/login">Back to log in</a></p>
+  {% elif mode == "confirm_sent" %}
+  <p>We sent you a link. Open it to finish creating your account, then log in. Look in your spam folder too.</p>
+  <p class="muted">No email? <a href="/login?next={{ next|urlencode }}">Log in</a> with your new password and we'll send another.</p>
+  {% elif mode == "forgot" and not mail_on %}
+  <p>This Relay doesn't send email. Ask the person who runs it for a reset link.</p>
+  <p><a href="/login">Back to log in</a></p>
+  {% else %}
+  <form method="post" action="/{{ {'code': 'login/code', 'confirm': 'confirm-email'}.get(mode, mode) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="next" value="{{ next }}">
+    {% if mode in ("reset", "confirm") %}<input type="hidden" name="t" value="{{ t }}">{% endif %}
     {% if mode == "signup" %}
     <p><label>Your name<br><input type="text" name="display_name" required autocomplete="name" maxlength="100"></label></p>
     {% endif %}
+    {% if mode in ("signup", "login", "forgot") %}
     <p><label>Email<br><input type="email" name="email" required autocomplete="email"></label></p>
-    <p><label>Password{% if mode == "signup" %} (at least 10 characters){% endif %}<br><input type="password" name="password" required autocomplete="{{ 'new-password' if mode == 'signup' else 'current-password' }}" minlength="{{ 10 if mode == 'signup' else 1 }}"></label></p>
-    <p><button type="submit">{{ "Sign up" if mode == "signup" else "Log in" }}</button></p>
+    {% endif %}
+    {% if mode in ("signup", "login", "reset") %}
+    {% set new = mode != "login" %}
+    <p><label>{{ "New password" if mode == "reset" else "Password" }}{% if new %} (at least 10 characters){% endif %}<br><input type="password" name="password" required autocomplete="{{ 'new-password' if new else 'current-password' }}" minlength="{{ 10 if new else 1 }}"></label></p>
+    {% endif %}
+    {% if mode == "code" %}
+    <p><label>The 6 digits in your authenticator app<br><input type="text" name="code" required autofocus autocomplete="one-time-code" maxlength="30" autocapitalize="none" spellcheck="false"></label></p>
+    <p class="muted">Lost your phone? Type one of your recovery codes instead.</p>
+    {% endif %}
+    {% if mode == "reset" %}<p class="muted">Every device and AI app connected to your account will be signed out.</p>{% endif %}
+    <p><button type="submit">{{ {"signup": "Sign up", "login": "Log in", "code": "Continue", "forgot": "Send me a link", "reset": "Save password", "confirm": "Yes, this is my email"}[mode] }}</button></p>
   </form>
+  {% endif %}
   {% if mode == "signup" %}
   <p class="muted">Already have an account? <a href="/login?next={{ next|urlencode }}">Log in</a></p>
-  {% else %}
-  <p class="muted">New here? <a href="/signup?next={{ next|urlencode }}">Create an account</a></p>
+  {% elif mode == "login" %}
+  <p class="muted">New here? <a href="/signup?next={{ next|urlencode }}">Create an account</a><br><a href="/forgot">Forgot your password?</a></p>
+  {% elif mode == "code" %}
+  <p class="muted"><a href="/login?next={{ next|urlencode }}">Start again</a></p>
   {% endif %}
 </div>
 {% endblock %}

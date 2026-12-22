@@ -15,3 +15,5 @@ Each record states the decision, why it was made, and what would make us revisit
 | [0026](0026-archive-and-trash.md) | Archive, trash, and removal after 30 days | Accepted |
 | [0027](0027-number-sources.md) | Where a document's numbers come from | Accepted |
 | [0028](0028-ready-to-send.md) | The "ready to send" check | Accepted |
+| [0029](0029-account-safety.md) | Two-step sign-in, password reset, confirmed emails | Accepted |
+| [0030](0030-separate-file-reader.md) | Uploaded files are read in a separate process | Accepted |

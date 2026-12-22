@@ -55,6 +55,19 @@ def _is_formula(v: Any) -> bool:
     return isinstance(v, str) and v.startswith("=")
 
 
+def _plain(v: Any) -> Any:
+    """openpyxl hands back an object, not text, for an array formula or a what-if data table."""
+    if v is None or isinstance(v, (str, int, float)):
+        return v
+    kind = type(v).__name__
+    if kind == "ArrayFormula":
+        text = str(v.text or "")
+        return text if text.startswith("=") else f"={text}"
+    if kind == "DataTableFormula":
+        return f"=TABLE({v.r1 or ''}{',' if v.r2 else ''}{v.r2 or ''})"
+    return v
+
+
 UNIT_ROWS = 8
 
 
@@ -106,7 +119,7 @@ def extract_workbook(path: str | Path) -> WorkbookCells:
             for cell in row:
                 if isinstance(cell.value, str) and unit == 1.0 and cell.row <= UNIT_ROWS:
                     unit = _sheet_unit(cell.value)
-                raw = cell.value
+                raw = _plain(cell.value)
                 if raw is None:
                     continue
                 count += 1

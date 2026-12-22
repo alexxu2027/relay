@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -44,12 +44,29 @@ class Settings:
     log_format: str = "text"
     admin_token: str = ""
     signup: str = "open"  # or "invite"
+    reader: str = "process"  # or "inline": read uploaded files inside the app, without the protection
+    mail: str = "off"  # or "file" (a stand-in), or "smtp"
+    mail_from: str = "Relay <relay@localhost>"
+    mail_dir: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = field(default="", repr=False)
 
 
 def _signup_mode() -> str:
     mode = os.environ.get("RELAY_SIGNUP", "open").strip().lower()
     if mode not in ("open", "invite"):  # a typo must not quietly leave sign-up open
         raise ValueError("RELAY_SIGNUP must be 'open' or 'invite'.")
+    return mode
+
+
+def _mail_mode() -> str:
+    mode = os.environ.get("RELAY_MAIL", "off").strip().lower()
+    if mode not in ("off", "file", "smtp"):
+        raise ValueError("RELAY_MAIL must be 'off', 'file' or 'smtp'.")
+    if mode == "smtp" and not (os.environ.get("RELAY_SMTP_HOST") and os.environ.get("RELAY_MAIL_FROM")):
+        raise ValueError("RELAY_MAIL=smtp needs RELAY_SMTP_HOST and RELAY_MAIL_FROM.")
     return mode
 
 
@@ -76,5 +93,13 @@ def load_settings() -> Settings:
         max_projects_per_user=int(os.environ.get("RELAY_MAX_PROJECTS_PER_USER", "50")),
         log_format=os.environ.get("RELAY_LOG_FORMAT", "text").strip().lower(),
         signup=_signup_mode(),
+        reader=os.environ.get("RELAY_READER", "process").strip().lower(),
+        mail=_mail_mode(),
+        mail_from=os.environ.get("RELAY_MAIL_FROM", "Relay <relay@localhost>"),
+        mail_dir=os.environ.get("RELAY_MAIL_DIR", str(REPO_ROOT / "var" / "mail")),
+        smtp_host=os.environ.get("RELAY_SMTP_HOST", ""),
+        smtp_port=int(os.environ.get("RELAY_SMTP_PORT", "587")),
+        smtp_user=os.environ.get("RELAY_SMTP_USER", ""),
+        smtp_password=os.environ.get("RELAY_SMTP_PASSWORD", ""),
         admin_token=os.environ.get("RELAY_ADMIN_TOKEN", ""),
     )

@@ -116,6 +116,44 @@ def cmd_accounts(args) -> int:
     return 0 if n else 1
 
 
+def _find_user(db, email: str):
+    from sqlalchemy import select
+
+    from .models import User
+
+    return db.scalar(select(User).where(User.email == email.strip().lower()))
+
+
+def cmd_reset_link(args) -> int:
+    """For when Relay sends no email. Give the link only to the person it belongs to."""
+    from .accounts import new_link
+
+    settings, factory = _factory()
+    with transaction(factory) as db:
+        user = _find_user(db, args.email)
+        if user is None:
+            print("There's no account with that email.")
+            return 1
+        raw = new_link(db, user, "reset")
+    print(f"{(args.address or settings.base_url).rstrip('/')}/reset?t={raw}\nIt works once, for one hour. Anyone who has it can set a new password for this account.")
+    return 0
+
+
+def cmd_two_step_off(args) -> int:
+    """For someone who lost both their phone and their recovery codes."""
+    from .accounts import clear_two_step
+
+    _, factory = _factory()
+    with transaction(factory) as db:
+        user = _find_user(db, args.email)
+        if user is None:
+            print("There's no account with that email.")
+            return 1
+        clear_two_step(user)
+    print("Two-step sign-in is off for this account. The password still works; they can set it up again on their account page.")
+    return 0
+
+
 def _keep(value: str) -> int:
     n = int(value)
     if n < 1:
@@ -138,6 +176,13 @@ def build_parser() -> argparse.ArgumentParser:
     d.set_defaults(func=cmd_backup_daily)
     a = sub.add_parser("accounts", help="count accounts; exit code 1 if there are none")
     a.set_defaults(func=cmd_accounts)
+    q = sub.add_parser("reset-link", help="print a one-time link that lets someone choose a new password")
+    q.add_argument("--email", required=True)
+    q.add_argument("--address", help="Relay's public address, if it isn't in the settings")
+    q.set_defaults(func=cmd_reset_link)
+    o = sub.add_parser("two-step-off", help="turn two-step sign-in off for someone who lost their phone and recovery codes")
+    o.add_argument("--email", required=True)
+    o.set_defaults(func=cmd_two_step_off)
     v = sub.add_parser("verify-backup", help="check a backup folder without restoring it")
     v.add_argument("--from", dest="src", required=True)
     v.set_defaults(func=cmd_verify)

@@ -22,12 +22,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from relay_artifacts import diff_workbooks, extract_document, extract_workbook, find_stale_references
-
-from relay_artifacts.safety import scan_file
+from relay_artifacts import diff_workbooks, find_stale_references
 
 from . import services as svc
 from .models import Artifact, ArtifactVersion, LogItem, LogItemHistory, Project
+from .reader import batch, extract_document, extract_workbook, scan_file
 
 log = logging.getLogger("relay.analysis")
 
@@ -310,6 +309,10 @@ def _ai_text(storage, art: Artifact, ver: ArtifactVersion) -> list[dict]:
 def run_after_upload(storage):
     """Builds the hook the API and web upload handlers call, in the same transaction."""
     def hook(db: Session, actor: svc.Actor, project_id: Any, result: dict, did: str = "uploaded") -> dict:
+        with batch():  # one reading process for this upload
+            return check(db, actor, project_id, result, did)
+
+    def check(db: Session, actor: svc.Actor, project_id: Any, result: dict, did: str = "uploaded") -> dict:
         project = db.get(Project, svc._uuid(project_id, "project"))
         art = db.get(Artifact, svc._uuid(result["artifact_id"], "file"))
         ver = _version(db, art, result["version"])

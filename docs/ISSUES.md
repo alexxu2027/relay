@@ -26,10 +26,10 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 
 ## Security work still open (2026-12-21)
 
-- **S1.** No email check at sign-up and no password reset. Needs an email service.
-- **S2.** No two-step sign-in.
+- **S9.** The file reader (ADR 0030) runs under the same Windows account as Relay. Use a separate account or a container before hosting for strangers.
+- **S10.** Authenticator secrets are not encrypted in the database or in backups (ADR 0029).
 - **S8.** Pillow 13.0.0 has a published crash bug with no fixed version yet (GHSA-rr9w-vmjp-9cg9, 2026-12-22). Relay never uses the affected part (ImageMath), so `.github/workflows/dependencies.yml` ignores that one notice. Upgrade and remove the exception when a fix is out.
-- **S4.** Files are parsed inside the app itself. Size and entity limits are in place, but a parser bug would run with the app's access.
+- **S1.** Password reset and email checks are built but email is off: no mail service has been chosen. Until then the operator makes reset links (`relay-admin reset-link`). Not tried with a real mail service.
 - **S5.** The injection guard has not been tried against a real AI.
 - **S6.** `RELAY_SIGNUP` defaults to `open`. `scripts/start-relay.ps1` sets `invite`; `scripts/start-app-tunnel.ps1` (temporary tunnel, test data only) does not.
 - **S7.** Daily backups are on the same disk as Relay and are not encrypted.
@@ -47,6 +47,8 @@ Running list of blockers, unverified claims and decisions still to make. Newest 
 
 ## Resolved
 
+- **S2. Two-step sign-in.** Resolved 2026-12-22 (ADR 0029).
+- **S4. Files parsed inside the app.** Resolved 2026-12-22 (ADR 0030); what is left is S9.
 - **S3. Vulnerable dependencies.** Resolved 2026-12-22: `.github/workflows/dependencies.yml` checks both lock files on every push and every Monday.
 - **U7. SDK revocation quirk.** Resolved 2026-12-06. The MCP SDK (1.30.0 installed; 2.3.0 and upstream main still the same, no upstream issue filed) makes `client_secret` required on `/revoke`. `mcp_server._allow_revoke_without_secret` swaps in a model where it defaults to empty, so public clients can revoke without it. Regression test: `test_revoke_works_without_client_secret`.
 - **D1. License.** Resolved 2026-12-06: the owner chose MIT for now (`LICENSE`).

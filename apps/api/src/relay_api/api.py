@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import guard
+from . import accounts
 from . import services as svc
 from .errors import Unauthorized
 
@@ -65,6 +66,7 @@ class SignupIn(BaseModel):
 class LoginIn(BaseModel):
     email: str
     password: str
+    code: str | None = None  # needed when two-step sign-in is on
 
 
 @router.post("/auth/signup", status_code=201)
@@ -72,12 +74,13 @@ def signup(body: SignupIn, request: Request, db: Session = DB):
     if request.app.state.settings.signup == "invite":
         svc.check_signup_allowed(db, body.invite)
     user = svc.signup(db, body.email, body.password, body.display_name)
-    return {"user_id": str(user.id), "email": user.email, "display_name": user.display_name}
+    accounts.ask_to_confirm(db, request.app.state.mailer, request.app.state.settings.base_url, user)
+    return {"user_id": str(user.id), "email": user.email, "display_name": user.display_name, "confirm_email": user.confirm_email}
 
 
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, db: Session = DB):
-    raw, tok = svc.login(db, body.email, body.password, request.app.state.settings.session_days, request.app.state.login_guard)
+    raw, tok = accounts.login(db, body.email, body.password, request.app.state.settings.session_days, request.app.state.login_guard, body.code, request.app.state.mailer.on)
     return {"token": raw, "expires_at": svc._iso(tok.expires_at)}
 
 

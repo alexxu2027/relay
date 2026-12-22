@@ -49,7 +49,8 @@ def app(engine, tmp_path):
             conn.execute(t.delete())
         for seq in conn.execute(text("select sequencename from pg_sequences where schemaname = 'public'")).scalars().all():
             conn.execute(text(f'alter sequence "{seq}" restart'))
-    settings = replace(load_settings(), database_url=str(engine.url), storage_dir=tmp_path / "storage", max_upload_bytes=1024 * 1024, rate_limits=False, cleanup_minutes=0)
+    settings = replace(load_settings(), database_url=str(engine.url), storage_dir=tmp_path / "storage", max_upload_bytes=1024 * 1024, rate_limits=False, cleanup_minutes=0,
+                       reader=os.environ.get("RELAY_READER", "inline"))  # test_reader.py uses the separate process
     return create_app(settings, engine=engine)
 
 

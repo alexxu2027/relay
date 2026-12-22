@@ -102,6 +102,13 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.state.transaction = lambda: transaction(factory)
     app.state.storage = make_storage(settings)
 
+    from . import reader
+    from .mailer import Mailer
+
+    reader.configure(settings.reader)
+
+    app.state.mailer = Mailer(settings)
+
     from . import ratelimit as rl
 
     app.state.limits = rl.Limits()
@@ -279,4 +286,6 @@ def run() -> None:
     import uvicorn
 
     port = int(os.environ.get("RELAY_API_PORT", "8000"))
-    uvicorn.run(create_app(), host="127.0.0.1", port=port)
+    # No access log: it would write whole addresses, and some carry a one-time code after the "?".
+    # Relay writes its own line for every request, without that part.
+    uvicorn.run(create_app(), host="127.0.0.1", port=port, access_log=False)

@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+from relay_api import accounts
 from relay_api import services as svc
 
 
@@ -64,7 +65,7 @@ class Person:
         self._page_pid: str | None = None
 
     def actor(self, db) -> svc.Actor:
-        raw, _ = svc.login(db, self.email, self.password, 1)
+        raw, _ = accounts.login(db, self.email, self.password, 1)
         return svc.authenticate(db, raw, "web")
 
     def connect_ai(self, project_id: str):

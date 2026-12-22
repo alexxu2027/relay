@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 EXEMPT = {"/health", "/ready"}
-AUTH_PATHS = {"/v1/auth/login", "/v1/auth/signup", "/login", "/signup"}
+AUTH_PATHS = {"/v1/auth/login", "/v1/auth/signup", "/login", "/signup", "/login/code", "/forgot", "/reset", "/confirm-email"}
 OAUTH_PATHS = {"/register", "/authorize", "/token", "/revoke", "/oauth/consent"}
 UPLOAD_RE = re.compile(r"^((/v1/projects|/p)/[^/]+/files/?|/ul/[^/]+)$")
 
@@ -133,7 +133,7 @@ def credential_key(headers, cookies, cookie_name: str) -> str | None:
 def classify(method: str, path: str) -> str | None:
     if path in EXEMPT:
         return None
-    if method == "POST" and path in AUTH_PATHS:
+    if method == "POST" and (path in AUTH_PATHS or path.startswith("/account/")):
         return "auth"
     if path in OAUTH_PATHS:
         return "oauth"

@@ -219,7 +219,7 @@ def build_mcp(app_state) -> FastMCP:
         def fn(db, a):
             import tempfile
 
-            from relay_artifacts import extract_document, extract_workbook
+            from .reader import extract_document, extract_workbook
 
             art = _artifact(db, a, project_id, file)
             _, ver = svc.get_version(db, a, project_id, art.id, version)

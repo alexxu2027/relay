@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Your account - Relay{% endblock %}
+{% macro csrf_field() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro password_field(label="Your password") %}<p><label>{{ label }}<br><input type="password" name="password" required autocomplete="current-password"></label></p>{% endmacro %}
+{% macro code_field() %}<p><label>Code from your authenticator app<br><input type="text" name="code" required inputmode="text" autocomplete="one-time-code" maxlength="30" autocapitalize="none" spellcheck="false"></label></p>{% endmacro %}
+{% block content %}
+<div style="max-width:560px;margin:24px auto;">
+{% if codes %}
+  <h1>Save your recovery codes</h1>
+  <p>If you lose your phone, each of these gets you in once instead of a code from the app. Keep them somewhere other than your phone, such as a password manager or on paper. <strong>Relay won't show them again.</strong></p>
+  <pre class="secret" id="codes">{{ codes | join("\n") }}</pre>
+  <p><a class="btn" style="text-decoration:none" href="/account">I've saved them</a></p>
+{% elif setup %}
+  <h1>Set up two-step sign-in</h1>
+  <ol>
+    <li>Open an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator or 1Password.</li>
+    <li>Add an account and scan this:<br>{{ qr }}<br>
+      <span class="muted">Can't scan it? <a href="{{ uri }}">Open it on this device</a>, or type this key: <code style="word-break:break-all">{{ secret }}</code></span></li>
+    <li>Type the 6 digits the app shows.</li>
+  </ol>
+  <form method="post" action="/account/two-step/finish">{{ csrf_field() }}{{ code_field() }}
+    <p><button type="submit">Turn it on</button> <a href="/account">Not now</a></p></form>
+{% else %}
+  <h1>Your account</h1>
+  <p>{{ user.display_name }}<br><span class="muted">{{ user.email }}{% if user.email_confirmed_at %} (confirmed){% endif %}</span></p>
+
+  <h2>Two-step sign-in</h2>
+  {% if user.two_step_since %}
+  <p><strong>On.</strong> Signing in takes your password and a code from your phone. You have {{ codes_left }} recovery {{ "code" if codes_left == 1 else "codes" }} left.</p>
+  <details><summary>Make new recovery codes</summary>
+    <p class="muted">The old ones stop working.</p>
+    <form method="post" action="/account/two-step/codes">{{ csrf_field() }}{{ password_field() }}{{ code_field() }}<p><button type="submit">Make new codes</button></p></form></details>
+  <details><summary>Turn it off</summary>
+    <form method="post" action="/account/two-step/off">{{ csrf_field() }}{{ password_field() }}{{ code_field() }}<p><button type="submit">Turn off</button></p></form></details>
+  {% else %}
+  <p><strong>Off.</strong> With it on, someone who learns your password still can't get in without your phone.</p>
+  <form method="post" action="/account/two-step/start">{{ csrf_field() }}{{ password_field() }}<p><button type="submit">Set it up</button></p></form>
+  {% endif %}
+
+  <h2>Password</h2>
+  <form method="post" action="/account/password">{{ csrf_field() }}{{ password_field("Current password") }}
+    <p><label>New password (at least 10 characters)<br><input type="password" name="new_password" required minlength="10" autocomplete="new-password"></label></p>
+    <p class="muted">Other browsers and devices are signed out. Connected AI apps stay connected; you can remove those on each project page.</p>
+    <p><button type="submit">Change password</button></p></form>
+{% endif %}
+</div>
+{% endblock %}

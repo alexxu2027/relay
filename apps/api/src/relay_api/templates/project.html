@@ -233,7 +233,7 @@
       {% for m in nav.people %}<span class="av person" title="{{ m.name }}" style="width:26px; height:26px">{{ m.initials }}</span>{% endfor %}
       {% for m in nav.people if m.editing %}<span class="muted" style="margin-left:6px">{{ m.name }} is editing {{ m.editing }}</span>{% endfor %}
     </span>
-    <span class="muted wide">{{ user.display_name }}</span>
+    <a class="muted wide" href="/account" title="Your account">{{ user.display_name }}</a>
     <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Log out</button></form>
   </header>
   <div class="wb-switch" role="group" aria-label="Show">

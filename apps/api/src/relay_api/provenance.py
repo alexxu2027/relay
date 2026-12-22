@@ -13,13 +13,14 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from relay_artifacts import extract_document, extract_workbook, find_stale_references, trace_numbers, unread_parts
+from relay_artifacts import find_stale_references, trace_numbers
 from relay_artifacts.trace import Link
 
 from . import analysis
 from . import services as svc
 from .errors import Forbidden, Invalid, NotFound
 from .models import Artifact, ArtifactVersion, NumberLink, Project, User
+from .reader import batch, extract_document, extract_workbook, unread_parts
 
 log = logging.getLogger("relay.provenance")
 
@@ -83,6 +84,11 @@ def _old_values(db: Session, storage, sheet: Artifact, ver: ArtifactVersion, boo
 
 def trace(db: Session, storage, project: Project, art: Artifact) -> dict:
     """Every number in the document's current version, with its status and possible sources."""
+    with batch():  # one reading process for all the files this needs
+        return _trace(db, storage, project, art)
+
+
+def _trace(db: Session, storage, project: Project, art: Artifact) -> dict:
     if not is_document(art.name):
         raise Invalid(f"Relay reads numbers in .pptx, .docx, .md and .txt files, not in {art.name}.")
     ver = _current(db, art)

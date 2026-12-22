@@ -112,39 +112,6 @@ def signup(db: Session, email: str, password: str, display_name: str) -> User:
     return user
 
 
-def login(db: Session, email: str, password: str, days: int, guard=None) -> tuple[str, AuthToken]:
-    """guard: an optional LoginGuard. While an email is locked, even a correct password is
-    refused, with the same message whether or not the account exists."""
-    if guard is not None:
-        wait = guard.locked_for(email)
-        if wait:
-            minutes = max(1, -(-int(wait) // 60))
-            raise TooMany(f"Too many failed sign-ins for this email. Try again in {minutes} minutes.", int(wait) + 1)
-    user = db.scalar(select(User).where(User.email == (email or "").strip().lower()))
-    if user is None:
-        security.verify_password(password or "", security.DUMMY_HASH)  # same timing either way
-        if guard is not None:
-            guard.failed(email)
-        raise Unauthorized("Email or password is incorrect.")
-    if not security.verify_password(password or "", user.password_hash):
-        if guard is not None:
-            guard.failed(email)
-        raise Unauthorized("Email or password is incorrect.")
-    if guard is not None:
-        guard.succeeded(email)
-    raw = security.new_token("session")
-    tok = AuthToken(
-        user_id=user.id,
-        token_hash=security.token_hash(raw),
-        kind="session",
-        name="login",
-        expires_at=utcnow() + timedelta(days=days),
-    )
-    db.add(tok)
-    db.flush()
-    return raw, tok
-
-
 def authenticate(db: Session, raw_token: str | None, via: str) -> Actor:
     if not raw_token:
         raise Unauthorized("Sign in required.")

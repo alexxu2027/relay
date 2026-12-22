@@ -16,6 +16,7 @@ from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from .models import (
+    AccountLink,
     AuthToken,
     EditingClaim,
     IdempotencyRecord,
@@ -44,6 +45,7 @@ def _rules(now: datetime):
     )
     return [
         ("oauth_pending", OAuthPending, OAuthPending.expires_at < now),
+        ("account_links", AccountLink, AccountLink.expires_at < now - CODE_GRACE),
         (
             "oauth_codes",
             OAuthCode,

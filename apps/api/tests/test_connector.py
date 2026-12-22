@@ -11,6 +11,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from relay_api import filelinks, workbench
+from relay_api import accounts
 from relay_api import services as svc
 from relay_artifacts import synthetic
 
@@ -24,7 +25,7 @@ def world(app, tmp_path):
         users = {}
         for name in ("Alice", "Bob", "Eve"):
             svc.signup(db, f"{name.lower()}@example.com", "a long password", name)
-            raw, _ = svc.login(db, f"{name.lower()}@example.com", "a long password", 1)
+            raw, _ = accounts.login(db, f"{name.lower()}@example.com", "a long password", 1)
             users[name] = svc.authenticate(db, raw, "web")
         p = svc.create_project(db, users["Alice"], "Sphere pitch (synthetic)")
         raw_inv, _ = svc.create_invite(db, users["Alice"], p.id, "editor", 1)
@@ -44,7 +45,7 @@ def world(app, tmp_path):
         out["write_tok"], wt = svc.create_access_token(db, users["Bob"], p.id, "write", True, 30)
         out["write_tok_id"] = str(wt.id)
         out["alice_session"] = users["Alice"].token
-        out["alice_login"], _ = svc.login(db, "alice@example.com", "a long password", 1)
+        out["alice_login"], _ = accounts.login(db, "alice@example.com", "a long password", 1)
         out["eve_tok"], _ = svc.create_access_token(db, users["Eve"], eve_p.id, "eve", True, 30)
     out["files"] = files
     return out
@@ -334,7 +335,7 @@ def test_who_can_agree(server, world, app):
         aid = svc.get_state(db, svc.authenticate(db, world["alice_login"], "web"), world["pid"])["files"][1]["artifact_id"]
         with pytest.raises(svc.Forbidden):  # a read-only connection can't agree
             svc.agree_version(db, svc.authenticate(db, world["read_tok"], "connector"), world["pid"], aid, 3)
-        bob_raw, _ = svc.login(db, "bob@example.com", "a long password", 1)
+        bob_raw, _ = accounts.login(db, "bob@example.com", "a long password", 1)
         bob = svc.authenticate(db, bob_raw, "web")
         with pytest.raises(svc.Forbidden):
             svc.agree_version(db, bob, world["pid"], aid, 2)  # a version Bob uploaded himself needs a teammate
@@ -350,7 +351,7 @@ def test_who_can_agree(server, world, app):
         brief = svc.get_context(db, svc.authenticate(db, world["alice_login"], "web"), world["pid"])["brief_markdown"]
         assert "No teammate has agreed yet (Bob confirmed it)" in brief
         assert "Waiting on you: agree with or discuss Model.xlsx v3" in brief  # still waits on Alice
-        eve_raw, _ = svc.login(db, "eve@example.com", "a long password", 1)
+        eve_raw, _ = accounts.login(db, "eve@example.com", "a long password", 1)
         with pytest.raises(svc.NotFound):
             svc.agree_version(db, svc.authenticate(db, eve_raw, "web"), world["pid"], aid, 3)
 
@@ -423,7 +424,7 @@ def test_ai_agrees_with_a_teammates_save_after_the_user_says_so(server, world, a
     r = ok(call(server, alice_ai, "agree_with_save", {"project_id": world["pid"], "file": "Model.xlsx", "version": 3}))
     assert r["agreed"] == ["Alice"] and "through your AI" in r["message"]
     with app.state.transaction() as db:
-        bob_raw, _ = svc.login(db, "bob@example.com", "a long password", 1)
+        bob_raw, _ = accounts.login(db, "bob@example.com", "a long password", 1)
         bob = svc.authenticate(db, bob_raw, "web")
         brief = svc.get_context(db, bob, world["pid"])["brief_markdown"]
         assert "Agreed by Alice (through their AI)" in brief

@@ -15,7 +15,7 @@ from markupsafe import Markup, escape
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import guard, lifecycle, provenance, readiness
+from . import accounts, guard, lifecycle, provenance, qr, readiness, totp
 from . import services as svc
 from . import workbench as wb
 from .analysis import _short as analysis_place
@@ -131,11 +131,29 @@ def signup_page(request: Request, next: str | None = None):
     return _render(request, "auth.html", {"mode": "signup", "next": _safe_next(next)})
 
 
-def _start_session(request: Request, db: Session, email: str, password: str, nxt: str) -> Response:
-    raw, _ = svc.login(db, email, password, request.app.state.settings.session_days, request.app.state.login_guard)
-    resp = RedirectResponse(_safe_next(nxt), status_code=303)
+LOGIN_COOKIE = "relay_login"  # between the password and the code
+
+
+def _signed_in(request: Request, db: Session, user, nxt: str) -> Response:
     s = request.app.state.settings
+    raw, _ = accounts.start_session(db, user, s.session_days)
+    resp = RedirectResponse(_safe_next(nxt), status_code=303)
     resp.set_cookie(SESSION_COOKIE, raw, httponly=True, samesite="lax", secure=s.cookie_secure, max_age=s.session_days * 86400)
+    resp.delete_cookie(LOGIN_COOKIE)
+    return resp
+
+
+def _after_password(request: Request, db: Session, user, nxt: str) -> Response:
+    """The password was right. Is anything else needed before they're in?"""
+    s = request.app.state.settings
+    nxt = _safe_next(nxt)
+    if user.confirm_email and request.app.state.mailer.on:  # with email off, nobody could confirm
+        accounts.ask_to_confirm(db, request.app.state.mailer, s.base_url, user, nxt)
+        return RedirectResponse(f"/confirm-email?next={quote(nxt)}", status_code=303)
+    if user.two_step_since is None:
+        return _signed_in(request, db, user, nxt)
+    resp = RedirectResponse(f"/login/code?next={quote(nxt)}", status_code=303)
+    resp.set_cookie(LOGIN_COOKIE, accounts.new_link(db, user, "login"), httponly=True, samesite="lax", secure=s.cookie_secure, max_age=600)
     return resp
 
 
@@ -143,9 +161,171 @@ def _start_session(request: Request, db: Session, email: str, password: str, nxt
 def login_post(request: Request, email: str = Form(...), password: str = Form(...), csrf: str = Form(""), next: str = Form("/"), db: Session = DB):
     try:
         _check_csrf(request, csrf)
-        return _start_session(request, db, email, password, next)
+        return _after_password(request, db, accounts.check_password(db, email, password, request.app.state.login_guard), next)
     except AppError as e:
         return _back(f"/login?next={quote(_safe_next(next))}", err=e.message)
+
+
+@router.get("/login/code", response_class=HTMLResponse)
+def code_page(request: Request, next: str | None = None):
+    if not request.cookies.get(LOGIN_COOKIE):
+        return RedirectResponse(f"/login?next={quote(_safe_next(next))}", status_code=303)
+    return _render(request, "auth.html", {"mode": "code", "next": _safe_next(next)})
+
+
+@router.post("/login/code")
+def code_post(request: Request, code: str = Form(...), csrf: str = Form(""), next: str = Form("/"), db: Session = DB):
+    back, raw = f"next={quote(_safe_next(next))}", request.cookies.get(LOGIN_COOKIE, "")
+    try:
+        _check_csrf(request, csrf)
+        user = accounts.open_link(db, raw, "login")
+    except AppError as e:
+        return _back(f"/login?{back}", err=e.message)
+    try:
+        accounts.check_code(db, user, code, request.app.state.login_guard)
+    except AppError as e:
+        return _back(f"/login/code?{back}", err=e.message)
+    accounts.open_link(db, raw, "login", use=True)
+    return _signed_in(request, db, user, next)
+
+
+@router.get("/forgot", response_class=HTMLResponse)
+def forgot_page(request: Request):
+    return _render(request, "auth.html", {"mode": "forgot", "next": "/", "mail_on": request.app.state.mailer.on})
+
+
+@router.post("/forgot")
+def forgot_post(request: Request, email: str = Form(...), csrf: str = Form("")):
+    st = request.app.state
+    try:
+        _check_csrf(request, csrf)
+    except AppError as e:
+        return _back("/forgot", err=e.message)
+    if not st.mailer.on:
+        return RedirectResponse("/forgot", status_code=303)
+    accounts.mail_reset(st.transaction, st.mailer, st.settings.base_url, email)
+    return _render(request, "auth.html", {"mode": "forgot_sent"})  # the same whether or not there is an account
+
+
+@router.get("/reset", response_class=HTMLResponse)
+def reset_page(request: Request, t: str = "", db: Session = DB):
+    try:
+        accounts.open_link(db, t, "reset")
+    except AppError as e:
+        return _render(request, "error.html", {"user": None, "message": e.message}, status=e.status)
+    return _render(request, "auth.html", {"mode": "reset", "next": "/", "t": t})
+
+
+@router.post("/reset")
+def reset_post(request: Request, t: str = Form(...), password: str = Form(...), csrf: str = Form(""), db: Session = DB):
+    st = request.app.state
+    try:
+        _check_csrf(request, csrf)
+        accounts.reset_password(db, t, password, st.mailer, st.login_guard)
+    except AppError as e:
+        db.rollback()
+        return _back(f"/reset?t={quote(t)}", err=e.message)
+    resp = _back("/login", msg="Your new password is saved. Log in with it.")
+    resp.delete_cookie(SESSION_COOKIE)
+    return resp
+
+
+@router.get("/confirm-email", response_class=HTMLResponse)
+def confirm_page(request: Request, t: str = "", next: str | None = None, db: Session = DB):
+    """Opening the link isn't enough: mail programs open links too, to check them for viruses."""
+    if not t:
+        return _render(request, "auth.html", {"mode": "confirm_sent", "next": _safe_next(next)})
+    try:
+        accounts.open_link(db, t, "confirm")
+    except AppError as e:
+        return _render(request, "error.html", {"user": None, "message": e.message}, status=e.status)
+    return _render(request, "auth.html", {"mode": "confirm", "next": _safe_next(next), "t": t})
+
+
+@router.post("/confirm-email")
+def confirm_post(request: Request, t: str = Form(...), csrf: str = Form(""), next: str = Form("/"), db: Session = DB):
+    try:
+        _check_csrf(request, csrf)
+        accounts.confirm_email(db, t)
+    except AppError as e:
+        return _back("/login", err=e.message)
+    return _back(f"/login?next={quote(_safe_next(next))}", msg="Thanks, your email is confirmed. Now log in.")
+
+
+# ---------------------------------------------------------------- your account
+
+
+@router.get("/account", response_class=HTMLResponse)
+def account_page(request: Request, db: Session = DB):
+    actor = _actor(request, db)
+    if actor is None:
+        return RedirectResponse("/login?next=/account", status_code=303)
+    return _render(request, "account.html", {"user": actor.user, "codes_left": len(actor.user.recovery_codes or [])})
+
+
+@router.get("/account/two-step", response_class=HTMLResponse)
+def two_step_page(request: Request, db: Session = DB):
+    actor = _actor(request, db)
+    if actor is None:
+        return RedirectResponse("/login?next=/account", status_code=303)
+    u = actor.user
+    if u.two_step_since is not None or not u.totp_secret:
+        return RedirectResponse("/account", status_code=303)  # once it's on, the key is never shown again
+    uri = totp.uri(u.totp_secret, u.email)
+    spaced = " ".join(u.totp_secret[i:i + 4] for i in range(0, len(u.totp_secret), 4))
+    return _render(request, "account.html", {"user": u, "setup": True, "qr": qr.svg(uri), "uri": uri, "secret": spaced})
+
+
+def _account(request: Request, db: Session, csrf: str, work, err_to: str = "/account") -> Response:
+    actor = _actor(request, db)
+    if actor is None:
+        return RedirectResponse("/login?next=/account", status_code=303)
+    try:
+        _check_csrf(request, csrf)
+        out = work(actor, request.app.state.login_guard)
+    except AppError as e:
+        db.rollback()
+        return _back(err_to, err=e.message)
+    if isinstance(out, list):  # recovery codes, shown this once
+        return _render(request, "account.html", {"user": actor.user, "codes": out})
+    return out
+
+
+@router.post("/account/two-step/start")
+def two_step_start(request: Request, password: str = Form(...), csrf: str = Form(""), db: Session = DB):
+    def work(actor, g):
+        accounts.begin_two_step(db, actor, password, g)
+        return RedirectResponse("/account/two-step", status_code=303)
+
+    return _account(request, db, csrf, work)
+
+
+@router.post("/account/two-step/finish")
+def two_step_finish(request: Request, code: str = Form(...), csrf: str = Form(""), db: Session = DB):
+    return _account(request, db, csrf, lambda actor, g: accounts.finish_two_step(db, actor, code, g), "/account/two-step")
+
+
+@router.post("/account/two-step/codes")
+def two_step_codes(request: Request, password: str = Form(...), code: str = Form(...), csrf: str = Form(""), db: Session = DB):
+    return _account(request, db, csrf, lambda actor, g: accounts.replace_codes(db, actor, password, code, g))
+
+
+@router.post("/account/two-step/off")
+def two_step_off(request: Request, password: str = Form(...), code: str = Form(...), csrf: str = Form(""), db: Session = DB):
+    def work(actor, g):
+        accounts.turn_off_two_step(db, actor, password, code, request.app.state.mailer, g)
+        return _back("/account", msg="Two-step sign-in is off.")
+
+    return _account(request, db, csrf, work)
+
+
+@router.post("/account/password")
+def password_change(request: Request, password: str = Form(...), new_password: str = Form(...), csrf: str = Form(""), db: Session = DB):
+    def work(actor, g):
+        accounts.change_password(db, actor, password, new_password, request.app.state.mailer, g)
+        return _back("/account", msg="Your new password is saved. Other devices are signed out.")
+
+    return _account(request, db, csrf, work)
 
 
 @router.post("/signup")
@@ -164,9 +344,11 @@ def signup_post(
             # An invite page sends people here with next=/invite/<token>.
             kind, _, token = _safe_next(next).lstrip("/").partition("/")
             svc.check_signup_allowed(db, token if kind in ("invite", "workspace-invite") else None)
-        svc.signup(db, email, password, display_name)
-        db.flush()
-        return _start_session(request, db, email, password, next)
+        user = svc.signup(db, email, password, display_name)
+        accounts.ask_to_confirm(db, request.app.state.mailer, request.app.state.settings.base_url, user, _safe_next(next))
+        if user.confirm_email:
+            return RedirectResponse(f"/confirm-email?next={quote(_safe_next(next))}", status_code=303)
+        return _signed_in(request, db, user, next)
     except AppError as e:
         db.rollback()
         return _back(f"/signup?next={quote(_safe_next(next))}", err=e.message)

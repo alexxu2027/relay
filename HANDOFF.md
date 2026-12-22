@@ -248,6 +248,10 @@ Alex said go on these; the second, encrypted backup is shelved.
 
 **Dependency checks: done.** `.github/workflows/dependencies.yml`, on every push and every Monday. Its first run found one Pillow notice that doesn't affect Relay (ISSUES S8).
 
+**Account safety: done.** `accounts.py`, `totp.py`, `qr.py`, `mailer.py`, migration `a8c4e1f7b2d9`, ADR 0029, `tests/test_accounts.py`. New account page at `/account`: two-step sign-in, recovery codes, change password. Password reset and email checks work with a stand-in; email is off until Alex picks a mail service (see `docs/configuration.md`).
+
+**Separate file reader: done.** `relay_artifacts/worker.py`, `relay_api/reader.py`, ADR 0030, `tests/test_reader.py` (includes break-out attempts). Same results as before on the real Sphere files. Array formulas and data tables in spreadsheets are now read as formulas.
+
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).
