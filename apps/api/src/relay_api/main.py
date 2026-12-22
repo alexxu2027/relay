@@ -149,7 +149,9 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
             log_request(request, 500, started)
             raise  # the catch-all handler below turns it into a clean 500
         if response.status_code == 404 and response.headers.get("content-type", "").startswith("text/plain") and _is_browser(request):
-            # The connector is mounted last and answers every unknown address with bare text.
+            # The connector is mounted last and answers every unknown address with bare text. It
+            # also leaves its own app on the request, so put Relay's back for the page.
+            request.scope["app"] = app
             response = _envelope(404, "not_found", "There's no page at this address.", request)
         app.state.stats.record(response.status_code)
         log_request(request, response.status_code, started)

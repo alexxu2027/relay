@@ -215,7 +215,7 @@ with real Claude is next (`docs/file-experiment.md`).
 
 ## 2026-12-22: self-check of the running app
 
-Used the live site in the owner's Chrome, and a throwaway local copy for rough input, two people at once and a connector (130 checks). Fixed, with tests in `tests/test_selfcheck.py` (343 tests pass):
+Used the live site in the owner's Chrome, and a throwaway local copy for rough input, two people at once and a connector (130 checks). Fixed, with tests in `tests/test_selfcheck.py` (344 tests pass):
 
 - Every form dropped you back on the shared session with another file selected. `Referrer-Policy: no-referrer` kept real browsers from sending the address `_return_to` needs; it is now `same-origin`.
 - A pane in use (typing, or a form open) skipped a live update and never caught up. It now catches up when you finish.

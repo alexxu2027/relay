@@ -82,6 +82,13 @@ def test_odd_input_gets_a_plain_page_not_a_crash(person):
     assert r.headers["content-type"].startswith("application/json")
 
 
+def test_first_time_visitor_gets_a_page_for_an_unknown_address(app):
+    c = TestClient(app, headers=BROWSER)  # no cookies yet, so the page has to set one
+    r = c.get("/nope")
+    assert r.status_code == 404 and "no page at this address" in r.text
+    assert c.get("/p/zzz/invite/zzz").status_code == 404
+
+
 def test_connector_errors_never_show_internals(server, world):  # noqa: F811
     pid, tok = world["pid"], world["write_tok"]
     huge = 99999999999
