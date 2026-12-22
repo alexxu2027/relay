@@ -22,10 +22,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from relay_artifacts import diff_workbooks, find_stale_references
+from relay_artifacts import diff_workbooks, find_moves, find_stale_references
 
 from . import services as svc
-from .models import Artifact, ArtifactVersion, LogItem, LogItemHistory, Project
+from .models import Artifact, ArtifactVersion, LogItem, LogItemHistory, NumberLink, Project
 from .reader import batch, extract_document, extract_workbook, scan_file
 
 log = logging.getLogger("relay.analysis")
@@ -229,7 +229,11 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
                 return
             old = extract_workbook(_materialize(storage, prev, art.name, tmp))
             new = extract_workbook(_materialize(storage, ver, art.name, tmp))
-            changes = diff_workbooks(old, new)
+            moves = find_moves(old, new)
+            changes = diff_workbooks(old, new, moves)
+            if moves.any:  # what people confirmed about a cell goes with it to its new place
+                for link in db.scalars(select(NumberLink).where(NumberLink.model_id == art.id)).all():
+                    link.cell = moves.locator(link.cell) or link.cell
             blocks, doc_names = _current_documents(db, project, storage, tmp)
             stale = find_stale_references(_earlier_values(db, storage, art, ver, new, tmp), new, blocks)
             unrecalc = [c for c in changes if c.kind == "possibly_stale" or "cache_missing" in c.flags]
@@ -242,6 +246,7 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
                 "documents_checked": doc_names,
                 "changes": [asdict(c) for c in changes[:MAX_STORED_CHANGES]],
                 "changes_truncated": len(changes) > MAX_STORED_CHANGES,
+                "moved": moves.runs(),  # so a cell's history can be followed past an inserted row
                 "stale_references": [asdict(s) for s in stale],
                 "warnings": old.warnings + new.warnings,
             }

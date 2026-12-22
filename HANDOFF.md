@@ -268,6 +268,8 @@ Alex asked for repeated review and improvement, with commits as needed. The scor
 
 **Round 5, finding out-of-date numbers: done.** `packages/artifacts/tests/test_phrasing.py`. Tried on 56 new lines of the kind people write. Negative numbers were never flagged: a free cash flow of -45 that became -62 went unnoticed. They are now, however they're written. Also understood now: "18 percent", "15 turns", "$(45)m", and FCF for free cash flow. "Ticket prices average $62" is no longer taken for the target price without asking. Compared on the real Sphere files (two model versions, four documents): the same places flagged as before, none new.
 
+**Round 6, inserted rows: done.** `relay_artifacts/align.py`, ADR 0032, `packages/artifacts/tests/test_moved_rows.py`. After one inserted row, Relay reported every cell below it as changed, flagged correct numbers and missed real changes. Rows, columns and renamed sheets are now matched first. Checked with files Excel itself changed, from a copy of the real Sphere model: inserted rows went from 2,537 reported changes to only the real ones. The false "may not be recalculated" warnings are gone too (864 of them after changing one input).
+
 ## Next (needs people)
 
 - Alex: turn on two-step sign-in at `/account`; say which ChatGPT plan to test with; pick a mail service (or leave email off).

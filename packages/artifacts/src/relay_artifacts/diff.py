@@ -8,6 +8,7 @@ from typing import Any
 
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
+from .align import Moves, find_moves, moved
 from .extract import Cell, WorkbookCells
 from .numbers import same_number
 
@@ -59,20 +60,34 @@ def formula_refs(formula: str, own_sheet: str) -> set[str]:
     return refs
 
 
+def _same_formula(a: str | None, b: str | None) -> bool:
+    """Excel drops or adds the quotes around a sheet's name when the sheet is renamed."""
+    if a == b or a is None or b is None:
+        return a == b
+    return re.sub(r"'((?:[^']|'')+)'!", r"\1!", a) == re.sub(r"'((?:[^']|'')+)'!", r"\1!", b)
+
+
 def _flags(cell: Cell | None) -> tuple[str, ...]:
     return ("cache_missing",) if cell is not None and cell.cache_missing else ()
 
 
-def diff_workbooks(old: WorkbookCells, new: WorkbookCells) -> list[CellChange]:
+def diff_workbooks(old: WorkbookCells, new: WorkbookCells, moves: Moves | None = None) -> list[CellChange]:
+    """Changes by their address in the new version. Rows, columns and sheets that only moved
+    aren't changes (align.py)."""
     changes: dict[str, CellChange] = {}
-    for loc in old.cells.keys() | new.cells.keys():
-        a, b = old.cells.get(loc), new.cells.get(loc)
+    was, gone = moved(old, moves or find_moves(old, new))
+    for c in gone:
+        # Another cell may have this address now; say which version the address is from.
+        loc = c.locator if c.locator not in new.cells and c.locator not in was else f"{c.locator} (older version)"
+        changes[loc] = CellChange(loc, c.label, "removed", old_value=c.value, old_formula=c.formula)
+    for loc in was.keys() | new.cells.keys():
+        a, b = was.get(loc), new.cells.get(loc)
         if a is None and b is not None:
             changes[loc] = CellChange(loc, b.label, "added", new_value=b.value, new_formula=b.formula, flags=_flags(b))
         elif b is None and a is not None:
             changes[loc] = CellChange(loc, a.label, "removed", old_value=a.value, old_formula=a.formula)
         elif a is not None and b is not None:
-            if a.formula != b.formula:
+            if not _same_formula(a.formula, b.formula):
                 changes[loc] = CellChange(
                     loc, b.label or a.label, "formula_changed", a.value, b.value, a.formula, b.formula, _flags(b)
                 )
@@ -83,7 +98,10 @@ def diff_workbooks(old: WorkbookCells, new: WorkbookCells) -> list[CellChange]:
 
     # Formula cells whose inputs changed but whose saved result did not: the file was
     # probably saved without recalculating. Propagate through chains of formulas.
-    dirty = set(changes)
+    # Excel recalculates everything at once, so one new result from a formula nobody touched shows
+    # the file was recalculated. The rest then simply didn't depend on it, like an unused scenario.
+    recalculated = any(ch.kind == "value_changed" and ch.new_formula and "cache_missing" not in ch.flags for ch in changes.values())
+    dirty = set() if recalculated else set(changes)
     refs_cache = {
         loc: formula_refs(c.formula, loc.split("!", 1)[0])
         for loc, c in new.cells.items()
@@ -101,7 +119,7 @@ def diff_workbooks(old: WorkbookCells, new: WorkbookCells) -> list[CellChange]:
                     loc,
                     c.label,
                     "possibly_stale",
-                    old_value=old.cells[loc].value if loc in old.cells else None,
+                    old_value=was[loc].value if loc in was else None,
                     new_value=c.value,
                     old_formula=c.formula,
                     new_formula=c.formula,

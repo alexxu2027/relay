@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from relay_artifacts import find_stale_references, trace_numbers
+from relay_artifacts import before, find_stale_references, trace_numbers
 from relay_artifacts.trace import Link
 
 from . import analysis
@@ -156,6 +156,10 @@ def cell_history(db: Session, project: Project, model: str, cell: str) -> dict:
         if ch is None and v.version > 1:
             # A list that was cut short, or a check that failed, can hide a change.
             sure = sure and not a.get("changes_truncated") and v.analysis_status == "done"
+            was = before(a.get("moved"), cell)  # rows above may have been added in this version
+            if was is None:
+                return {}
+            cell = was
             continue
         info = svc._version_dict(db, art, v)
         return {

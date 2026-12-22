@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from relay_api.models import NumberLink
+from relay_api.models import ArtifactVersion, NumberLink
 
 from relay_artifacts import synthetic
 
@@ -157,3 +157,35 @@ def test_seeing_the_tab_twice_does_not_read_the_files_twice(pair, monkeypatch): 
     monkeypatch.setattr(provenance, "extract_workbook", lambda p: pytest.fail("read again"))
     monkeypatch.setattr(provenance, "extract_document", lambda p: pytest.fail("read again"))
     tab(a, pid, "Deck.pptx")
+
+
+def test_history_and_confirmed_sources_follow_a_cell_past_an_inserted_row(app, tmp_path):
+    from openpyxl import Workbook
+
+    rows = [["FY2027 base EBITDA ($m)", 365], ["Net debt ($m)", 1650], ["12-month target price ($)", 62]]
+
+    def save(name, rows):
+        wb = Workbook()
+        wb.active.title = "Model"
+        for r in rows:
+            wb.active.append(r)
+        wb.save(tmp_path / name)
+        return (tmp_path / name).read_bytes()
+
+    c = TestClient(app)
+    _signup(c, "hana")
+    pid = _project_id(c)
+    _upload(c, pid, "Notes.md", b"Our 12-month target price is $51.\n\nNet debt of $1,650m.", 0)
+    _upload(c, pid, "Model.xlsx", save("1.xlsx", rows), 0)
+    rows[2][1] = 51
+    _upload(c, pid, "Model.xlsx", save("2.xlsx", rows), 1, note="Lower multiple")
+    n = next(i for i, t, _, _ in listed(tab(c, pid, "Notes.md")) if t == "$51")
+    assert "msg=" in go(c, f"/p/{pid}/files/{fid(c, pid, 'Notes.md')}/source", number=n, choice="cell", model="Model.xlsx", cell="Model!B3")
+    rows.insert(1, ["Preferred stock ($m)", 90])
+    _upload(c, pid, "Model.xlsx", save("3.xlsx", rows), 2, note="Added preferred stock")
+    card = tab(c, pid, "Notes.md", n).split('id="picked"')[1]
+    assert "Confirmed by" in card and "Model!B4" in card and "changed place" not in card
+    assert "in v2" in card and "Lower multiple" in card
+    with app.state.transaction() as db:
+        ver = db.scalar(select(ArtifactVersion).where(ArtifactVersion.version == 3))
+        assert ver.analysis["summary"].startswith("v3 vs v2: 2 cell changes; no document still quotes"), ver.analysis["summary"]
