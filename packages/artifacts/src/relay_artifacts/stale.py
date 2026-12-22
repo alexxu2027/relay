@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from .diff import CellChange
-from .extract import DocBlock, WorkbookCells
-from .numbers import CellMeaning, Mention, find_numbers, label_words, meaning_from_label, mentions_topic, same_number, years_in
+from .extract import DocBlock, WorkbookCells, with_headings
+from .numbers import CellMeaning, Mention, find_numbers, label_words, meaning_from_label, meaning_of, mentions_topic, rounds_to, same_number, years_in
 
 SNIPPET = 70
 
@@ -33,6 +33,7 @@ class StaleReference:
     suggested: str
     confidence: str  # definite | review
     reason: str
+    start: int = 0  # where in the block's text the number begins
 
 
 def _num(v: Any) -> float | None:
@@ -65,7 +66,10 @@ def _value_match(mention: Mention, value: float, meaning: CellMeaning) -> str | 
 
 
 def _format(value: float, meaning: CellMeaning) -> str:
-    v = f"{value:,.2f}".rstrip("0").rstrip(".")
+    if meaning.kind == "percent":
+        value *= meaning.scale
+    v = f"{value:,.2f}"
+    v = v.rstrip("0").rstrip(".")
     if meaning.kind == "percent":
         return f"{v}%"
     if meaning.kind == "multiple":
@@ -91,8 +95,11 @@ def find_stale_references(
     for c in new_workbook.cells.values():
         n = _num(c.value)
         if n is not None and c.label:
-            current.append((c, n, meaning_from_label(c.label)))
+            current.append((c, n, meaning_of(c)))
 
+    around = with_headings(documents)
+    read = [(b, around[b.locator], years_in(around[b.locator]), find_numbers(b.text)) for b in documents]
+    read = [r for r in read if r[3]]
     found: list[StaleReference] = []
     seen: set[tuple[str, str, int]] = set()
     for ch in changes:
@@ -101,19 +108,25 @@ def find_stale_references(
         old, new = _num(ch.old_value), _num(ch.new_value)
         if old is None or new is None or same_number(old, new) or not ch.label:
             continue
-        meaning = meaning_from_label(ch.label)
+        now = new_workbook.cells.get(ch.locator)
+        meaning = meaning_of(now) if now is not None else meaning_from_label(ch.label)
         still_current = [
             (c, m)
             for c, n, m in current
             if c.locator != ch.locator and m.kind == meaning.kind and same_number(n * m.scale, old * meaning.scale)
         ]
-        for block in documents:
-            text_years = years_in(block.text)
-            on_topic = mentions_topic(block.text, label_words(ch.label))
-            for mention in find_numbers(block.text):
+        words = label_words(ch.label)
+        base, slack = old * meaning.scale, abs(old * meaning.scale) * 0.06 + 1e-9
+        for block, text, text_years, mentions in read:
+            for mention in mentions:
+                if abs(mention.value - base) > slack and not same_number(mention.value, old):
+                    continue  # quick look at the size first; the careful rules follow
+                on_topic = mentions_topic(text, words)
                 if not _kinds_compatible(mention, meaning, on_topic):
                     continue
                 how = _value_match(mention, old, meaning)
+                if how is None and on_topic and rounds_to(mention, old * meaning.scale) and not rounds_to(mention, new * meaning.scale):
+                    how = "rounded"
                 if how is None:
                     continue
                 if meaning.years and text_years and not (meaning.years & text_years):
@@ -122,6 +135,12 @@ def find_stale_references(
                 if how == "unscaled":
                     confidence = "review"
                     reason = f"Same digits as the old value of {ch.locator}, but units are not stated."
+                elif how == "rounded":
+                    confidence = "review"
+                    reason = f"Looks like the old value of {ch.locator}, rounded."
+                elif not on_topic:
+                    confidence = "review"
+                    reason = f"Same number as the old value of {ch.locator}, but the words around it don't say it's that."
                 if still_current:
                     others_for_year = [c for c, m in still_current if text_years and (m.years & text_years)]
                     if others_for_year:
@@ -150,6 +169,7 @@ def find_stale_references(
                         suggested=_format(new, meaning),
                         confidence=confidence,
                         reason=reason,
+                        start=mention.start,
                     )
                 )
     return found

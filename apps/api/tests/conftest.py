@@ -40,8 +40,11 @@ def engine():
 @pytest.fixture
 def app(engine, tmp_path):
     with engine.begin() as conn:
-        names = ", ".join(t.name for t in Base.metadata.sorted_tables)
-        conn.execute(text(f"truncate {names} restart identity cascade"))
+        # Plain deletes: truncate is over 20 times slower on tables this small.
+        for t in reversed(Base.metadata.sorted_tables):
+            conn.execute(t.delete())
+        for seq in conn.execute(text("select sequencename from pg_sequences where schemaname = 'public'")).scalars().all():
+            conn.execute(text(f'alter sequence "{seq}" restart'))
     settings = replace(load_settings(), database_url=str(engine.url), storage_dir=tmp_path / "storage", max_upload_bytes=1024 * 1024, rate_limits=False, cleanup_minutes=0)
     return create_app(settings, engine=engine)
 

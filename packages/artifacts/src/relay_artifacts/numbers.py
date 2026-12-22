@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 _SUFFIX_SCALE = {
     "k": 1e3,
@@ -30,7 +31,14 @@ NUMBER_RE = re.compile(
     re.IGNORECASE,
 )
 
-YEAR_RE = re.compile(r"\b(?:FY\s?'?(?P<fy>\d{2,4})|(?P<cy>20\d{2}))\b", re.IGNORECASE)
+# Parts of the text that hold digits but aren't amounts: dates, times, quarters, weights like 25/50/25.
+_NOT_AMOUNTS = re.compile(
+    r"\b\d{1,4}/\d{1,2}/\d{1,4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}\b|\b[1-4]Q\s?'?\d{2,4}|\bQ[1-4]\b"
+    r"|\b(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.?\s\d{1,2}(?:st|nd|rd|th)?\b(?![%,.]\d)",
+    re.IGNORECASE,
+)
+QUARTER_RE = re.compile(r"\b(?P<q1>[1-4])Q\s?'?(?P<y1>\d{2,4})[AEP]?\b|\bQ(?P<q2>[1-4])\s?'?(?P<y2>\d{2,4})[AEP]?\b|\b(?P<y3>20\d{2})\s?Q(?P<q3>[1-4])\b", re.IGNORECASE)
+YEAR_RE = re.compile(r"\b(?:FY\s?'?(?P<fy>\d{2,4})|(?P<cy>20\d{2}))[AEP]?\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -45,7 +53,10 @@ class Mention:
 
 def find_numbers(text: str) -> list[Mention]:
     out: list[Mention] = []
+    skip = [m.span() for m in _NOT_AMOUNTS.finditer(text)]
     for m in NUMBER_RE.finditer(text):
+        if any(a <= m.start("num") < b for a, b in skip):
+            continue
         raw = m.group("num")
         num = float(raw.replace(",", "") + ("." + m.group("dec") if m.group("dec") else ""))
         suf = (m.group("suf") or "").lower()
@@ -72,8 +83,31 @@ def find_numbers(text: str) -> list[Mention]:
     return out
 
 
+def rounds_to(mention: Mention, value: float) -> bool:
+    """True when `value` written the way the mention is written gives the mention: 50.97 is "$51".
+    One digit ("$5m") says too little to tell, so it never counts."""
+    m = NUMBER_RE.search(mention.text)
+    if m is None:
+        return False
+    dec = m.group("dec") or ""
+    if len((m.group("num").replace(",", "") + dec).lstrip("0")) < 2:
+        return False
+    suf = (m.group("suf") or "").lower()
+    step = _SUFFIX_SCALE.get(suf, 1.0) * 10 ** -len(dec)
+    return abs(mention.value - value) <= step / 2 * (1 + 1e-9)
+
+
 def years_in(text: str) -> set[int]:
+    """The periods a text names: 2027 for a year, 20263 for the third quarter of 2026, so a
+    quarter's number is never taken for the full year's."""
     years: set[int] = set()
+
+    def quarter(m: re.Match) -> str:
+        n = int(m["y1"] or m["y2"] or m["y3"])
+        years.add((n + 2000 if n < 100 else n) * 10 + int(m["q1"] or m["q2"] or m["q3"]))
+        return " "
+
+    text = QUARTER_RE.sub(quarter, text)
     for m in YEAR_RE.finditer(text):
         y = m.group("fy") or m.group("cy")
         n = int(y)
@@ -106,19 +140,50 @@ def meaning_from_label(label: str) -> CellMeaning:
             scale = 1e9
         elif re.search(r"\$\s?(m|mm|mn)\b|\(\s*\$?\s?(m|mm|mn)\s*\)|in millions", low):
             scale = 1e6
-        elif re.search(r"\$\s?k\b|\(\s*\$?\s?k\s*\)|in thousands", low):
+        elif re.search(r"\$\s?k\b|\$\s?000\b|\(\s*\$?\s?k\s*\)|in thousands", low):
             scale = 1e3
     return CellMeaning(kind=kind, scale=scale, years=frozenset(years_in(label)))
 
 
-_GENERIC = {"base", "total", "with", "from", "year", "case", "adjusted", "month"}
+# Rows that don't follow the sheet's "$ in millions": per-share amounts, prices, counts, days.
+_OWN_UNIT = re.compile(r"\bper\b|/\s?(?:share|show|sh)\b|\beps\b|\bprice\b|#|\bcount\b|\bnumber\b|\bdays?\b|\byears?\b|\bmonths?\b|\(\$\)|\bfactor\b|\bbeta\b", re.IGNORECASE)
+
+
+@lru_cache(maxsize=20_000)
+def _meaning(label: str, header: str, shown_as: str, unit: float) -> CellMeaning:
+    m = meaning_from_label(label)
+    if m.kind == "plain" and m.scale == 1:  # comps tables: the row is a company, the column says what
+        h = meaning_from_label(header)
+        m = CellMeaning(h.kind, h.scale, m.years)
+    if shown_as == "percent":  # Excel keeps 12% as 0.12
+        m = CellMeaning("percent", 100.0, m.years)
+    elif shown_as == "multiple":
+        m = CellMeaning("multiple", 1.0, m.years)
+    elif m.scale == 1 and m.kind in ("currency", "plain") and unit != 1 and not _OWN_UNIT.search(f"{label} | {header}"):
+        m = CellMeaning(m.kind, unit, m.years)  # "$ in millions" at the top of the sheet
+    return CellMeaning(m.kind, m.scale, m.years or frozenset(years_in(header)))
+
+
+def meaning_of(cell) -> CellMeaning:
+    """What a cell's number means, from its row label, column header and number format."""
+    return _meaning(cell.label, cell.header, cell.shown_as, cell.unit)
+
+
+_GENERIC = {"base", "total", "with", "from", "year", "case", "adjusted", "month", "actual", "estimate", "value", "live", "memo", "used"}
 
 
 def label_words(label: str) -> set[str]:
     """The words that say what a row is about ("Diluted shares (m)" -> shares, diluted), used to
     tell "75 investors" apart from "75 diluted shares" when a number has no units."""
     words = {w for w in re.findall(r"[a-z]{4,}", label.lower()) if w not in _GENERIC}
+    # Short names such as AOI, EPS or FCF say the most, so they count too.
+    words |= {w.lower() for w in re.findall(r"\b[A-Z]{3}\b", label)} - {"usd", "yoy", "jan", "dec"}
     return {w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words}  # "shares" also matches "share count"
+
+
+def topic_score(text: str, words: set[str]) -> int:
+    low = text.lower()
+    return sum(1 for w in words if re.search(r"\b" + re.escape(w), low))
 
 
 def mentions_topic(text: str, words: set[str]) -> bool:

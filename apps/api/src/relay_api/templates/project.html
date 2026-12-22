@@ -62,7 +62,7 @@
   .wb-line { display:flex; gap:12px; align-items:center; padding:5px 0 5px 40px; color:var(--wb-muted); font-size:13px; }
   .wb-compose { padding:14px 28px 18px; border-top:1px solid var(--wb-line); background:var(--wb-panel); position:sticky; bottom:0; }
   .wb-insp { flex:1 1 320px; max-width:420px; background:var(--wb-panel); border-left:1px solid var(--wb-line); padding:0 20px 24px; }
-  .wb-tabs { display:flex; gap:16px; border-bottom:1px solid var(--wb-line); margin-top:12px; }
+  .wb-tabs { display:flex; gap:14px; overflow-x:auto; white-space:nowrap; border-bottom:1px solid var(--wb-line); margin-top:12px; }
   .wb-tabs a { padding:9px 2px; color:var(--wb-muted); border-bottom:2px solid transparent; font-size:13px; }
   .wb-tabs a.on { color:var(--wb-ink); border-bottom-color:var(--wb-accent); font-weight:500; }
   .wb-tabs a:hover { text-decoration:none; color:var(--wb-ink); }
@@ -114,6 +114,67 @@
   <span class="what">{{ p.document }} {{ p.place }} says <span class="mono">{{ p.matched_text }}</span>
     <br><span class="muted">{% if p.confidence == "definite" %}should be {{ p.suggested }}{% else %}check this one: it may be a different year or case{% endif %}</span></span>
 </div>
+{% endmacro %}
+
+{% set n_words = {"old": "out of date", "check": "check this one", "none": "no match", "match": "matches", "outside": "not from a model"} %}
+{% set n_pill = {"old": "amber", "check": "amber", "none": "grey", "match": "green", "outside": "grey"} %}
+{% macro numbers_tab(f, base) %}
+{% set act = "/p/" ~ state.project_id ~ "/files/" ~ f.artifact_id ~ "/source" %}
+{% if numbers.picked %}
+{% set p = numbers.picked %}
+<div class="setup-card" id="picked" style="margin-top:12px; padding:12px">
+  <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap"><strong class="mono" style="font-size:15px">{{ p.text }}</strong><span class="pill {{ n_pill[p.status] }}">{{ n_words[p.status] }}</span>
+    <span class="muted">{{ p.place }}</span><span style="flex:1"></span><a href="/p/{{ state.project_id }}{{ base }}">Close</a></div>
+  <p style="margin:8px 0 0; font-size:13px">"{{ p.snippet }}"</p>
+  <p class="muted" style="margin:6px 0 0">{{ p.reason }}{% if p.suggested and p.status == "old" %} The model now says {{ p.suggested }}.{% endif %}{% if p.confirmed_by %} Confirmed by {{ p.confirmed_by }}.{% endif %}</p>
+  {% for s in p.sources %}
+  <div style="border-top:1px solid var(--wb-line); margin-top:10px; padding-top:10px; font-size:13px">
+    <div><strong class="mono">{{ s.value }}</strong> in {{ s.model }}, cell <span class="mono">{{ s.cell }}</span></div>
+    <div class="muted">{{ s.label }}{% if s.column %}{% if s.label %}, {% endif %}column "{{ s.column }}"{% endif %}</div>
+    {% if s.formula %}<div class="mono" style="overflow-wrap:anywhere">{{ s.formula }}</div>{% else %}<div class="muted">Typed in, not a formula</div>{% endif %}
+    {% set h = s.last_change %}
+    {% if h %}<div class="wb-why" style="margin-top:6px">{% if h.first %}Unchanged since the first version, from {{ h.by }}{% else %}Last changed by {{ h.by }} in v{{ h.version }}{% endif %}, {{ h.at | when }}{% if not h.sure %} (an earlier check was incomplete, so there may be a later change){% endif %}.
+      {% if h.why %}<br><strong>Why:</strong> {{ h.why }}{% elif not h.first %}<br>No reason was given.{% endif %}
+      {% if not h.first %}<br>{% if h.agreed_by %}Agreed by {{ h.agreed_by | join(", ") }}{% else %}Nobody has agreed yet{% endif %}.{% endif %}</div>{% endif %}
+    {% if can_write and not p.confirmed_by %}
+    <form method="post" action="{{ act }}" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="number" value="{{ p.id }}"><input type="hidden" name="choice" value="cell"><input type="hidden" name="model" value="{{ s.model }}"><input type="hidden" name="cell" value="{{ s.cell }}">
+      <button class="btn" type="submit" aria-label="Confirm {{ s.cell }} as the source">This is the right cell</button></form>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% if p.more_sources %}<p class="muted">And {{ p.more_sources }} more cells with this number.</p>{% endif %}
+  {% if can_write %}
+  {% if p.confirmed_by %}
+  <form method="post" action="{{ act }}" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="number" value="{{ p.id }}"><input type="hidden" name="choice" value="clear"><button class="btn" type="submit">Undo this confirmation</button></form>
+  {% else %}
+  <details style="margin-top:10px"><summary>It comes from somewhere else</summary>
+    {% if numbers.models %}
+    <form method="post" action="{{ act }}" style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="number" value="{{ p.id }}"><input type="hidden" name="choice" value="cell">
+      <select name="model" aria-label="Model">{% for m in numbers.models %}<option>{{ m.name }}</option>{% endfor %}</select>
+      <input type="text" name="cell" required maxlength="300" placeholder="Valuation!F20" aria-label="Cell" style="flex:1 1 120px; min-width:0"><button class="btn" type="submit">Use this cell</button></form>
+    {% endif %}
+    <form method="post" action="{{ act }}" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="number" value="{{ p.id }}"><input type="hidden" name="choice" value="outside"><button class="btn" type="submit">Not from a model</button></form>
+  </details>
+  {% endif %}
+  {% endif %}
+</div>
+{% endif %}
+{% if not numbers.models %}<p class="muted" style="margin-top:12px">Add the Excel model to this project to see where these numbers come from.</p>{% endif %}
+{% if numbers.numbers %}
+<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:12px" role="group" aria-label="Show">
+  {% for s, c in numbers.counts.items() if c %}<a class="btn" style="padding:3px 9px; font-size:12px{% if s == numbers.show %}; border-color:var(--wb-accent){% endif %}" {% if s == numbers.show %}aria-current="true"{% endif %} href="/p/{{ state.project_id }}{{ base }}&amp;show={{ s }}">{{ n_words[s] | capitalize }} ({{ c }})</a>{% endfor %}
+</div>
+<p class="muted" style="margin:10px 0 4px">Click a number to see its source.{% if numbers.models %} Checked against {% for m in numbers.models %}{{ m.name }} v{{ m.version }}{% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}</p>
+<table>
+  {% for n in numbers.numbers %}
+  <tr><td><a class="mono" href="/p/{{ state.project_id }}{{ base }}&amp;show={{ numbers.show }}&amp;n={{ n.id }}" {% if numbers.picked and numbers.picked.id == n.id %}aria-current="true"{% endif %}>{{ n.text }}</a></td><td class="muted">{{ n.place }}</td><td><span class="pill {{ n_pill[n.status] }}">{{ n_words[n.status] }}</span></td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted" style="margin-top:12px">No numbers found in the text.</p>{% endif %}
+{% if numbers.unread or numbers.problems %}
+<div class="wb-why"><strong>Not checked:</strong><ul style="margin:4px 0 0; padding-left:18px">{% for u in numbers.unread %}<li>{{ u }}</li>{% endfor %}{% for u in numbers.problems %}<li>{{ u }}</li>{% endfor %}</ul></div>
+{% endif %}
+<p class="muted" style="margin-top:10px">Matched by value, unit, year and nearby words, not by AI. Small whole numbers with no unit are left out.</p>
 {% endmacro %}
 
 {% block layout %}
@@ -250,8 +311,8 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 8v5M12 17h.01"/><path d="M10.3 3.9 2 18a2 2 0 0 0 1.7 3h16.6A2 2 0 0 0 22 18L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>
             <div style="flex:1; min-width:0">
               <div><span class="who">Relay</span> <span class="muted">checked the other files · {{ e.at_iso | clock }}</span>
-                {% if e.status == "resolved" %}<span class="pill green">all fixed</span>{% endif %}</div>
-              <p>{% if e.to_update %}{{ e.to_update }} {{ 'place still uses' if e.to_update == 1 else 'places still use' }} the old numbers{% endif %}{% if e.to_update and e.to_check %}, and {% endif %}{% if e.to_check %}{{ e.to_check }} {{ 'needs' if e.to_check == 1 else 'need' }} a person to check{% endif %}.</p>
+                {% if e.closed_as %}<span class="pill {{ 'green' if e.closed_as == 'all fixed' else 'grey' }}">{{ e.closed_as }}</span>{% endif %}</div>
+              <p>{% if not e.places %}The files it listed are no longer in the project{% endif %}{% if e.to_update %}{{ e.to_update }} {{ 'place still uses' if e.to_update == 1 else 'places still use' }} the old numbers{% endif %}{% if e.to_update and e.to_check %}, and {% endif %}{% if e.to_check %}{{ e.to_check }} {{ 'needs' if e.to_check == 1 else 'need' }} a person to check{% endif %}.</p>
               <ul style="margin:6px 0 0; padding-left:18px; font-size:13px; color:var(--wb-ink2)">
                 {% for p in e.places[:4] %}<li {% if p.done %}style="text-decoration:line-through; color:var(--wb-muted)"{% endif %}>{{ p.document }} {{ p.place }} says <span class="mono">{{ p.matched_text }}</span>{% if p.confidence == "definite" %}, should be {{ p.suggested }}{% else %} (check){% endif %}</li>{% endfor %}
               </ul>
@@ -555,6 +616,7 @@
         <a class="{% if inspector.tab == 'changes' %}on{% endif %}" href="/p/{{ state.project_id }}{{ base_q }}&amp;tab=changes">Changes</a>
         <a class="{% if inspector.tab == 'stale' %}on{% endif %}" href="/p/{{ state.project_id }}{{ base_q }}&amp;tab=stale">Out of date{% if inspector.open_places %} ({{ inspector.open_places }}){% endif %}</a>
         <a class="{% if inspector.tab == 'versions' %}on{% endif %}" href="/p/{{ state.project_id }}{{ base_q }}&amp;tab=versions">Versions</a>
+        {% if f.is_document %}<a class="{% if inspector.tab == 'numbers' %}on{% endif %}" href="/p/{{ state.project_id }}{{ base_q }}&amp;tab=numbers">Numbers</a>{% endif %}
       </nav>
 
       {% if inspector.tab == "changes" %}
@@ -575,6 +637,10 @@
         <p class="muted" style="margin:10px 0 0">{% if f.is_sheet %}Places in other files that still quote this file's old numbers.{% else %}Places in this file that still quote old numbers.{% endif %} Tick each one once it's fixed.</p>
         {% for p in inspector.places %}{{ place_row(p) }}{% endfor %}
         {% else %}<p class="muted" style="margin-top:12px">Nothing out of date.</p>{% endif %}
+
+      {% elif inspector.tab == "numbers" %}
+        {% if numbers_error %}<p class="muted" style="margin-top:12px">{{ numbers_error }}</p>
+        {% else %}{{ numbers_tab(f, base_q ~ "&tab=numbers") }}{% endif %}
 
       {% else %}
         {% for v in inspector.versions %}

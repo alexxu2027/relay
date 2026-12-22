@@ -230,7 +230,11 @@ Not checked: a phone, a second real device, and real Claude at the permanent add
 
 **Step 1, rename, archive, delete: done.** `lifecycle.py`, migration `d4b9e2a7c5f1`, ADR 0026, `tests/test_lifecycle.py`. Clicked through in Chrome on a throwaway copy, which showed a counting mistake, now fixed: the file panel counted places from closed checklists again. 367 tests pass.
 
-Still to do: step 2 "Where did this number come from?", step 3 "Ready to send" check, step 4 phones.
+**Step 2, "Where did this number come from?": done.** `relay_artifacts/trace.py` (matching), `relay_api/provenance.py`, migration `e7a3c5d9f2b4`, ADR 0027, `tests/test_trace.py`, `tests/test_provenance.py`. A Numbers tab on each document, and a read-only AI tool `trace_numbers`. The out-of-date check got better with it: it now understands percent cells (Excel stores 12% as 0.12), periods in column headings, a unit stated once per sheet, and rounded numbers ($51 for 50.97, always "check this one"). It no longer reads dates as amounts, and an old number with nothing around it to say what it is counts as "check", not "out of date". Tuned on one real three-statement model and its 20-slide deck (not in the repo): of 801 numbers, 392 matched, 149 to check, 260 with no match; about 25 matches were looked at by eye, not all of them. 416 tests pass.
+
+Also fixed: a checklist that was only closed or replaced said "all fixed".
+
+Still to do: step 3 "Ready to send" check, step 4 phones.
 
 ## Next (needs people)
 

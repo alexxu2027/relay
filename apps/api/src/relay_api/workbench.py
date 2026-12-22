@@ -57,6 +57,12 @@ def _is_sheet(name: str) -> bool:
     return name.lower().endswith(SHEET_EXT)
 
 
+def _is_document(name: str) -> bool:
+    from .provenance import is_document
+
+    return is_document(name)
+
+
 def _changes(ver: ArtifactVersion) -> list[dict]:
     out = []
     for c in (ver.analysis or {}).get("changes") or []:
@@ -220,6 +226,9 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
                     "number": it.number,
                     "status": it.status,
                     "places": places,
+                    # Closed isn't the same as fixed: a newer check may have replaced this one.
+                    "closed_as": None if it.status == "open" else "all fixed" if places and all(p["done"] for p in places)
+                    else (it.review_reason or "closed") if (it.review_reason or "").startswith("replaced by #") else "closed",
                     "to_update": sum(1 for p in places if p.get("confidence") == "definite"),
                     "to_check": sum(1 for p in places if p.get("confidence") != "definite"),
                     "artifact_id": src.get("model_artifact_id") or src.get("artifact_id"),
@@ -292,7 +301,7 @@ def inspector(db, actor: svc.Actor, project_id: Any, artifact_id: str | None, ta
         art = next((a for a in arts if latest is not None and str(a.id) == latest.ref_id), None) or sorted(arts, key=lambda a: a.name)[0]
     ver = db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == art.current_version))
     info = svc._version_dict(db, art, ver)
-    tab = tab if tab in ("changes", "stale", "versions") else "changes"
+    tab = tab if tab in ("changes", "stale", "versions") or (tab == "numbers" and _is_document(art.name)) else "changes"
     places: list[dict] = []
     listed: set[tuple] = set()
     # Open checklists first. A closed one only adds what was ticked on it: its other places were
@@ -309,7 +318,7 @@ def inspector(db, actor: svc.Actor, project_id: Any, artifact_id: str | None, ta
                 places.append(p)
     analysis = ver.analysis or {}
     return {
-        "file": info | {"is_sheet": _is_sheet(art.name), "who": who(info["uploaded_by"], info["uploaded_via"])},
+        "file": info | {"is_sheet": _is_sheet(art.name), "is_document": _is_document(art.name), "who": who(info["uploaded_by"], info["uploaded_via"])},
         "tab": tab,
         "changes": _changes(ver),
         "summary": analysis.get("summary"),

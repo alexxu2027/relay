@@ -13,3 +13,4 @@ Each record states the decision, why it was made, and what would make us revisit
 | [0015-0019](0015-0019-milestone-1-implementation.md) | Simple login; token-then-OAuth connector auth; server-rendered pages; project as isolation boundary; in-request change checks | Accepted 2026-11-30 |
 | [0020-0024](0020-0024-scale-up.md) | S3-compatible storage; own backup format; in-memory rate limits; workspaces above projects (updates 0018); lock order for write access checks | Accepted 2026-12-02 |
 | [0026](0026-archive-and-trash.md) | Archive, trash, and removal after 30 days | Accepted |
+| [0027](0027-number-sources.md) | Where a document's numbers come from | Accepted |

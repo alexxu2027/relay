@@ -15,9 +15,10 @@ from markupsafe import Markup, escape
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import guard, lifecycle
+from . import guard, lifecycle, provenance
 from . import services as svc
 from . import workbench as wb
+from .analysis import _short as analysis_place
 from .api import CSRF_COOKIE, DB, SESSION_COOKIE
 from .errors import AppError, Unauthorized
 from .models import ContextReceipt
@@ -257,7 +258,32 @@ def _project_page(request: Request, db: Session, actor: svc.Actor, project_id: s
             "aside": lifecycle.set_aside(db, actor, project_id),
             "trash_days": lifecycle.TRASH_DAYS,
         }
-    return _render(request, "project.html", ctx | extra)
+    return _render(request, "project.html", ctx | _numbers(request, db, actor, project_id, ctx["inspector"], q.get("n"), q.get("show")) | extra)
+
+
+def _numbers(request: Request, db: Session, actor: svc.Actor, project_id: str, insp: dict | None, picked: str | None, show: str | None) -> dict:
+    """The Numbers tab: every number in the open document, and the details of the picked one."""
+    if not insp or insp["tab"] != "numbers":
+        return {}
+    project, _ = svc._membership(db, actor, project_id, "read")
+    art = svc._artifact(db, project, insp["file"]["artifact_id"])
+    try:
+        traced = provenance.trace(db, request.app.state.storage, project, art)
+    except AppError as e:
+        return {"numbers_error": e.message}
+    rows = sorted(traced["numbers"], key=lambda t: provenance.ORDER[t.status])
+    one = next((t for t in rows if t.id == picked), None)
+    n = provenance.counts(traced)
+    if show not in n:  # open on what needs a look first
+        show = one.status if one else next((s for s in provenance.ORDER if n[s]), "old")
+    return {
+        "numbers": traced | {
+            "numbers": [{"id": t.id, "text": t.text, "place": analysis_place(t.locator), "status": t.status} for t in rows if t.status == show],
+            "counts": n,
+            "show": show,
+            "picked": provenance.describe(db, project, art, one) if one else None,
+        }
+    }
 
 
 def _return_to(request: Request, project_id: str) -> str:
@@ -267,7 +293,7 @@ def _return_to(request: Request, project_id: str) -> str:
     if ref.path in (f"{base}/invite", f"{base}/tokens"):  # the page showing a new link or token
         return f"{base}?view=setup"
     if ref.path == base and (not ref.netloc or ref.netloc == request.url.netloc):
-        q = [(k, v) for k, v in parse_qsl(ref.query) if k in ("view", "file", "tab")]
+        q = [(k, v) for k, v in parse_qsl(ref.query) if k in ("view", "file", "tab", "n", "show")]
         return base + (f"?{urlencode(q)}" if q else "")
     return base
 
@@ -541,6 +567,15 @@ def file_delete(project_id: str, artifact_id: str, request: Request, name: str =
 def file_restore(project_id: str, artifact_id: str, request: Request, csrf: str = Form(""), db: Session = DB):
     hook = request.app.state.after_upload
     return _post(request, db, project_id, csrf, lambda a: lifecycle.restore_file(db, a, project_id, artifact_id, hook), "Restored.")
+
+
+@router.post("/p/{project_id}/files/{artifact_id}/source")
+def number_source(
+    project_id: str, artifact_id: str, request: Request, number: str = Form(""), choice: str = Form(""), model: str = Form(""), cell: str = Form(""),
+    csrf: str = Form(""), db: Session = DB,
+):
+    st = request.app.state.storage
+    return _post(request, db, project_id, csrf, lambda a: provenance.confirm(db, st, a, project_id, artifact_id, number, choice, model, cell), "Saved.")
 
 
 # ---------------------------------------------------------------- workspaces (S6)

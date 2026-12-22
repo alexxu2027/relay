@@ -334,3 +334,24 @@ class ContextReceipt(Base):
     via: Mapped[str] = mapped_column(String(20))
     revision: Mapped[int] = mapped_column(BigInteger)
     at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+
+
+class NumberLink(Base):
+    """The model cell a person confirmed for a number in a document. No cell: not from a model.
+    `key` stands for the words around the number, so it carries over to later versions."""
+
+    __tablename__ = "number_links"
+    id: Mapped[uuid.UUID] = mapped_column(ID, primary_key=True, default=new_id)
+    project_id: Mapped[uuid.UUID] = mapped_column(ID)
+    artifact_id: Mapped[uuid.UUID] = mapped_column(ID)
+    key: Mapped[str] = mapped_column(String(64))
+    model_id: Mapped[uuid.UUID | None] = mapped_column(ID)
+    cell: Mapped[str | None] = mapped_column(String(300))
+    label: Mapped[str] = mapped_column(Text, default="")
+    confirmed_by: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (
+        ForeignKeyConstraint(["project_id", "artifact_id"], ["artifacts.project_id", "artifacts.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["project_id", "model_id"], ["artifacts.project_id", "artifacts.id"], ondelete="CASCADE"),
+        UniqueConstraint("artifact_id", "key", name="uq_number_link"),
+    )

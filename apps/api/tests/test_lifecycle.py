@@ -256,3 +256,11 @@ def test_a_backup_with_archived_and_deleted_things_restores(pair, app, tmp_path)
     go(a, f"/p/{pid}/files/{fid(a, pid, 'Deck.pptx')}/delete", name="Deck.pptx")
     backup(app.state.engine, app.state.storage, tmp_path / "b")
     verify(tmp_path / "b")
+
+
+def test_a_closed_checklist_only_says_fixed_when_it_was(pair):
+    a, _, pid = pair
+    model = fid(a, pid, "Model.xlsx")
+    go(a, f"/p/{pid}/files/{model}/archive")
+    page = a.get(f"/p/{pid}").text
+    assert "all fixed" not in page and '<span class="pill grey">closed</span>' in page

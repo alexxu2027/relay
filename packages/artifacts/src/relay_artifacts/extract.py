@@ -9,7 +9,10 @@ formulas itself, so a cached value is reported as "what the file says", not as v
 
 from __future__ import annotations
 
+import re
+import zipfile
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +33,9 @@ class Cell:
     formula: str | None
     cache_missing: bool
     label: str  # nearest text to the left in the same row ("" if none)
+    header: str = ""  # nearest text or year above in the same column ("" if none)
+    unit: float = 1.0  # what the sheet says at the top, such as "$ in millions": 1e6
+    shown_as: str = ""  # "percent" or "multiple" when the cell's number format says so
 
 
 @dataclass
@@ -49,6 +55,35 @@ def _is_formula(v: Any) -> bool:
     return isinstance(v, str) and v.startswith("=")
 
 
+UNIT_ROWS = 8
+
+
+def _sheet_unit(text: str) -> float:
+    """The scale a sheet states once for everything on it: "$ in millions", "$M unless noted"."""
+    m = re.search(r"\bin\s+(thousand|million|billion)s?\b|(?<![\w])(?:US)?\$\s?(k|mm?|mn|bn?)\b", text, re.IGNORECASE)
+    if m is None:
+        return 1.0
+    return {"t": 1e3, "k": 1e3, "m": 1e6, "b": 1e9}[(m[1] or m[2])[0].lower()]
+
+
+def _header_text(v: Any) -> str:
+    """What a cell says when it heads a column: words, a year such as 2027, or a date's year."""
+    if isinstance(v, str):
+        return v.strip()
+    if isinstance(v, datetime):
+        return str(v.year)
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and 1950 <= v <= 2100 and v == int(v):
+        return str(int(v))
+    return ""
+
+
+def _shown_as(number_format: str | None) -> str:
+    f = number_format or ""
+    if "%" in f:
+        return "percent"
+    return "multiple" if re.search(r"""0(?:"\s*x\s*"|\\?x)""", f, re.IGNORECASE) else ""
+
+
 def extract_workbook(path: str | Path) -> WorkbookCells:
     from openpyxl import load_workbook
 
@@ -64,9 +99,13 @@ def extract_workbook(path: str | Path) -> WorkbookCells:
     count = 0
     for ws_f in wb_f.worksheets:
         ws_v = wb_v[ws_f.title]
+        headers: dict[int, tuple[int, str]] = {}  # column: (row it was last seen in, text)
+        unit = 1.0
         for row in ws_f.iter_rows():
             row_label = ""
             for cell in row:
+                if isinstance(cell.value, str) and unit == 1.0 and cell.row <= UNIT_ROWS:
+                    unit = _sheet_unit(cell.value)
                 raw = cell.value
                 if raw is None:
                     continue
@@ -84,7 +123,15 @@ def extract_workbook(path: str | Path) -> WorkbookCells:
                     formula=formula,
                     cache_missing=formula is not None and cached is None,
                     label=row_label,
+                    header=headers.get(cell.column, (0, ""))[1],
+                    unit=unit,
+                    shown_as=_shown_as(cell.number_format),
                 )
+                head = _header_text(value)
+                if head:
+                    at, above = headers.get(cell.column, (0, ""))
+                    # Headings can take two rows: "FY27E" with "Estimate" under it.
+                    headers[cell.column] = (cell.row, f"{above} {head}"[-200:] if above and at == cell.row - 1 else head)
                 if isinstance(raw, str) and not formula and raw.strip():
                     row_label = raw.strip()
     return out
@@ -159,3 +206,71 @@ def extract_document(path: str | Path) -> list[DocBlock]:
     else:
         raise UnsupportedFile(f"{path.name}: supported documents are .pptx, .docx, .md, .txt")
     return blocks[:MAX_BLOCKS]
+
+
+def unread_parts(path: str | Path) -> list[str]:
+    """What is in the file that `extract_document` doesn't read, in words. Numbers there can't be
+    checked, and people should know that."""
+    path = Path(path)
+    ext = path.suffix.lower()
+    check_archive(path)
+    found: dict[str, list[int]] = {}
+    if ext == ".pptx":
+        from pptx import Presentation
+        from pptx.enum.shapes import MSO_SHAPE_TYPE as T
+
+        def walk(shapes, n: int) -> None:
+            for s in shapes:
+                if s.shape_type == T.GROUP:
+                    walk(s.shapes, n)
+                elif s.shape_type in (T.PICTURE, T.LINKED_PICTURE):
+                    found.setdefault("picture", []).append(n)
+                elif getattr(s, "has_chart", False) and s.has_chart:
+                    found.setdefault("chart", []).append(n)
+                elif s._element.tag.endswith("}graphicFrame") and not getattr(s, "has_table", False):
+                    found.setdefault("diagram or embedded object", []).append(n)
+
+        for i, slide in enumerate(Presentation(str(path)).slides, 1):
+            walk(slide.shapes, i)
+        out = []
+        for what, slides in found.items():
+            where = sorted(set(slides))
+            out.append(f"{len(slides)} {_plural(what, len(slides))} ({'slide' if len(where) == 1 else 'slides'} {', '.join(map(str, where))})")
+        return out
+    if ext == ".docx":
+        out = []
+        with zipfile.ZipFile(path) as z:
+            names = z.namelist()
+            body = z.read("word/document.xml").decode("utf-8", "replace")
+            for what, n in (
+                ("picture", len(re.findall(r"<pic:pic[ >]", body))),
+                ("chart", len(re.findall(r"<c:chart[ >]", body))),
+                ("text box", len(re.findall(r"<wps:txbx[ >]", body))),
+            ):
+                if n:
+                    out.append(f"{n} {_plural(what, n)}")
+            for what, pat in (("headers and footers", r"word/(header|footer)\d*\.xml"), ("footnotes", r"word/(foot|end)notes\.xml")):
+                if any(re.fullmatch(pat, n) and re.search(r"<w:t[ >][^<]*\d", z.read(n).decode("utf-8", "replace")) for n in names):
+                    out.append(f"numbers in {what}")
+        return out
+    return []
+
+
+def _plural(what: str, n: int) -> str:
+    if n == 1:
+        return what
+    return {"text box": "text boxes", "diagram or embedded object": "diagrams or embedded objects"}.get(what, what + "s")
+
+
+_TABLE_CELL = re.compile(r"^(?P<base>.* )r(?P<r>\d+)c(?P<c>\d+)$")
+
+
+def with_headings(blocks: list[DocBlock]) -> dict[str, str]:
+    """Each block's text; a table cell also gets its row and column headings, which explain it."""
+    text = {b.locator: b.text for b in blocks}
+    out = {}
+    for b in blocks:
+        t = _TABLE_CELL.match(b.locator)
+        heads = [text.get(f"{t['base']}r{t['r']}c1", ""), text.get(f"{t['base']}r1c{t['c']}", "")] if t else []
+        out[b.locator] = " | ".join(dict.fromkeys(h for h in [b.text, *heads] if h))
+    return out
