@@ -10,6 +10,8 @@ Rules (never lose work):
   "Name (conflict vN from Who).ext". Nothing is uploaded until you resolve it: merge into
   your file, then delete the conflict copy. Your file then uploads as the next version.
 - Deleting a local file does not delete it in Relay; it is downloaded again.
+- A file that was archived, deleted or renamed in Relay is never uploaded again by itself and never
+  removed from your computer; you get a note instead.
 - Only top-level files are synced. Hidden files, Office lock files (~$...) and temp files are ignored.
 """
 
@@ -186,7 +188,9 @@ class Syncer:
                 rep.warnings.append(f"{r['editing']['by']} is editing {name} (since {r['editing']['since']})")
 
             if r is None:
-                if lp is not None:
+                if lp is not None and base is not None:
+                    rep.warnings.append(f"{name} was archived, deleted or renamed in Relay. Your copy is untouched and isn't being uploaded")
+                elif lp is not None:
                     self._push(name, lp, 0, files, conflicts, rep)
                 continue
 
@@ -228,6 +232,8 @@ class Syncer:
             r = self.remote_files().get(name)
             if r is not None:
                 self._conflict(name, r, conflicts, rep)
+            else:  # a file of this name is archived or in the trash
+                rep.warnings.append(resp.json().get("message", f"{name} was not uploaded"))
             return
         body = resp.json()
         files[name] = {"version": body["version"], "sha256": body["sha256"]}

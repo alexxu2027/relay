@@ -1,7 +1,8 @@
 """Housekeeping: delete expired and dead rows (S2, ISSUES U8).
 
-Only short-lived credentials and markers are deleted. Users, projects, file versions, log
-items, events and receipts are never touched. Each rule keeps a grace period so recent
+`cleanup` deletes only short-lived credentials and markers. Users, projects, file versions, log
+items, events and receipts are never touched by it; only what a person put in the trash is removed,
+after 30 days, by `lifecycle.purge`, which the hourly timer runs next. Each rule keeps a grace period so recent
 history stays visible for debugging. `now` is passed in so tests control time.
 """
 
@@ -88,8 +89,9 @@ def cleanup(db: Session, now: datetime | None = None, dry_run: bool = False) -> 
 class CleanupTimer:
     """Runs cleanup every `minutes` in a daemon thread. Failures are logged, never raised."""
 
-    def __init__(self, transaction, minutes: int):
+    def __init__(self, transaction, minutes: int, storage=None):
         self.transaction = transaction
+        self.storage = storage
         self.interval = minutes * 60
         self.stop_event = threading.Event()
         self.last_result: dict | None = None
@@ -99,6 +101,10 @@ class CleanupTimer:
         try:
             with self.transaction() as db:
                 counts = cleanup(db)
+            if self.storage is not None:
+                from .lifecycle import purge
+
+                counts |= purge(self.transaction, self.storage)
             self.last_result = {"at": utcnow().isoformat(), "deleted": counts, "ok": True}
             if any(counts.values()):
                 log.info("cleanup deleted %s", counts)

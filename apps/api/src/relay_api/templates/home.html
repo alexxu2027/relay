@@ -1,15 +1,31 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Your projects</h1>
-{% if projects %}
+{% set active = projects | rejectattr("archived") | list %}
+{% set archived = projects | selectattr("archived") | list %}
+{% if active %}
 <div class="scroll"><table>
   <tr><th>Project</th><th>Workspace</th><th>Your role</th><th>Revision</th></tr>
-  {% for p in projects %}
+  {% for p in active %}
   <tr><td><a href="/p/{{ p.project_id }}">{{ p.name }}</a></td><td><a href="/w/{{ p.workspace_id }}">{{ p.workspace }}</a></td><td>{{ p.role }}</td><td>{{ p.revision }}</td></tr>
   {% endfor %}
 </table></div>
 {% else %}
-<p class="muted">No projects yet. Create one, or open an invite link from a collaborator.</p>
+<p class="muted">No {% if archived %}active {% endif %}projects{% if not archived %} yet{% endif %}. Create one, or open an invite link from a collaborator.</p>
+{% endif %}
+{% if archived %}
+<details><summary>Archived projects ({{ archived | length }})</summary>
+<div class="scroll"><table>
+  {% for p in archived %}<tr><td><a href="/p/{{ p.project_id }}">{{ p.name }}</a></td><td>{{ p.workspace }}</td><td>{{ p.role }}</td></tr>{% endfor %}
+</table></div></details>
+{% endif %}
+{% if trash %}
+<details><summary>Trash ({{ trash | length }})</summary>
+<p class="muted">Projects here are removed for good {{ trash_days }} days after they were deleted.</p>
+<div class="scroll"><table>
+  {% for p in trash %}<tr><td>{{ p.name }}</td><td class="muted">deleted {{ p.deleted_at | when }}</td>
+    <td><form method="post" action="/p/{{ p.project_id }}/restore"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">Restore</button></form></td></tr>{% endfor %}
+</table></div></details>
 {% endif %}
 <h2>New project</h2>
 <form method="post" action="/projects" class="row">

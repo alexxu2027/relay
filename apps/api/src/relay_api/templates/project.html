@@ -124,6 +124,7 @@
     <span style="color:var(--wb-muted)">/</span>
     <span style="font-size:14px">{{ state.name }}</span>
     <span class="pill grey">{{ state.your_role }}</span>
+    {% if state.archived %}<span class="pill amber">archived, read-only</span>{% endif %}
     <span style="flex:1 1 auto"></span>
     <span style="display:flex; align-items:center; gap:6px">
       {% for m in nav.people %}<span class="av person" title="{{ m.name }}" style="width:26px; height:26px">{{ m.initials }}</span>{% endfor %}
@@ -187,7 +188,7 @@
         {% set has_files = nav.files | length > 0 %}
         {% set has_team = nav.people | length > 1 %}
         {% set has_ai = nav.people | selectattr("ai_read_at") | list | length > 0 %}
-        {% if not (has_files and has_team and has_ai) %}
+        {% if can_write and not (has_files and has_team and has_ai) %}
         <div class="setup-card">
           <h2>Start here</h2>
           <ul style="margin:6px 0 0; padding:0; list-style:none; line-height:2">
@@ -443,6 +444,49 @@
           <p class="muted" style="margin-top:10px">Workspace owners and admins can also open this project. <a href="/w/{{ state.workspace_id }}">Workspace page</a></p>
         </div>
 
+        {% if aside.archived or aside.deleted %}
+        <div class="setup-card">
+          <h2>Archived and deleted files</h2>
+          <p class="muted">These are out of the file list, the number checks and what AIs read. Deleted files are removed for good after {{ trash_days }} days.</p>
+          <div style="overflow-x:auto"><table>
+            {% for a in aside.archived %}
+            <tr><td>{{ a.name }}<br><span class="muted">archived {{ a.at | when }}</span></td>
+              <td><a href="/p/{{ state.project_id }}/files/{{ a.artifact_id }}/download">Download</a></td>
+              <td>{% if can_write %}<form method="post" action="/p/{{ state.project_id }}/files/{{ a.artifact_id }}/restore"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit" aria-label="Restore {{ a.name }}">Restore</button></form>{% endif %}</td></tr>
+            {% endfor %}
+            {% for a in aside.deleted %}
+            <tr><td>{{ a.name }}<br><span class="muted">deleted {{ a.at | when }}, {{ a.days_left }} {{ "day" if a.days_left == 1 else "days" }} left</span></td><td></td>
+              <td>{% if is_owner and can_write %}<form method="post" action="/p/{{ state.project_id }}/files/{{ a.artifact_id }}/restore"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit" aria-label="Restore {{ a.name }}">Restore</button></form>{% endif %}</td></tr>
+            {% endfor %}
+          </table></div>
+        </div>
+        {% endif %}
+
+        {% if is_owner %}
+        <div class="setup-card">
+          <h2>Project settings</h2>
+          <form method="post" action="/p/{{ state.project_id }}/rename" style="display:flex; gap:8px; flex-wrap:wrap; align-items:end">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <label class="muted" style="flex:1 1 220px">Project name<br><input type="text" name="name" value="{{ state.name }}" required maxlength="200"></label>
+            <button class="btn" type="submit">Rename</button>
+          </form>
+          <form method="post" action="/p/{{ state.project_id }}/archive" style="margin-top:14px">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="archived" value="{{ 'false' if state.archived else 'true' }}">
+            <p class="muted" style="margin:0 0 6px">{% if state.archived %}This project is archived: everyone can read it, and nobody can change it.{% else %}Archiving keeps everything readable and stops all changes. You can undo it.{% endif %}</p>
+            <button class="btn" type="submit">{% if state.archived %}Bring back from the archive{% else %}Archive this project{% endif %}</button>
+          </form>
+          <details style="margin-top:14px">
+            <summary>Delete this project</summary>
+            <form method="post" action="/p/{{ state.project_id }}/delete" class="stack" style="margin-top:8px">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <p class="muted" style="margin:0">Everyone loses access straight away, and so do their AIs. You can restore it from the trash on your projects page for {{ trash_days }} days. Then it's gone for good, except in backups until those are replaced.</p>
+              <label class="muted">Type <strong>{{ state.name }}</strong> to confirm<br><input type="text" name="name" required autocomplete="off"></label>
+              <div><button class="btn" type="submit">Delete project</button></div>
+            </form>
+          </details>
+        </div>
+        {% endif %}
+
         <div class="setup-card">
           <h2>Brief for an AI that isn't connected</h2>
           <p class="muted">Paste this into any AI chat. Drafts are left out.
@@ -484,6 +528,25 @@
             <label class="muted">What changed, and why?<br><input type="text" name="note" maxlength="500" placeholder="Cut the bull multiple to 16x: 19.2x was above every comp"></label>
             <button class="btn pri" type="submit">Upload version {{ f.version + 1 }}</button>
           </form>
+        </details>
+        <details style="margin-top:6px">
+          <summary>Rename, archive{% if is_owner %} or delete{% endif %}</summary>
+          <form method="post" action="/p/{{ state.project_id }}/files/{{ f.artifact_id }}/rename" style="display:flex; gap:8px; margin-top:8px">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="text" name="name" value="{{ f.name }}" required maxlength="255" aria-label="New name for {{ f.name }}" style="flex:1; min-width:0">
+            <button class="btn" type="submit">Rename</button>
+          </form>
+          <form method="post" action="/p/{{ state.project_id }}/files/{{ f.artifact_id }}/archive" style="margin-top:10px">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button class="btn" type="submit">Archive</button> <span class="muted">Takes it out of the list and the checks. You can undo it.</span>
+          </form>
+          {% if is_owner %}
+          <form method="post" action="/p/{{ state.project_id }}/files/{{ f.artifact_id }}/delete" class="stack" style="margin-top:10px">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <label class="muted">To delete it and all its versions, type its name<br><input type="text" name="name" required autocomplete="off" placeholder="{{ f.name }}"></label>
+            <div><button class="btn" type="submit">Delete file</button></div>
+          </form>
+          {% endif %}
         </details>
         {% endif %}
       </div>

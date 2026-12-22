@@ -15,7 +15,7 @@ from markupsafe import Markup, escape
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import guard
+from . import guard, lifecycle
 from . import services as svc
 from . import workbench as wb
 from .api import CSRF_COOKIE, DB, SESSION_COOKIE
@@ -192,7 +192,13 @@ def home(request: Request, db: Session = DB):
     return _render(
         request,
         "home.html",
-        {"user": actor.user, "projects": svc.list_projects(db, actor), "workspaces": svc.list_workspaces(db, actor)},
+        {
+            "user": actor.user,
+            "projects": svc.list_projects(db, actor),
+            "trash": [p for p in svc.list_projects(db, actor, deleted=True) if p["role"] == "owner"],
+            "trash_days": lifecycle.TRASH_DAYS,
+            "workspaces": svc.list_workspaces(db, actor),
+        },
     )
 
 
@@ -226,7 +232,7 @@ def _project_page(request: Request, db: Session, actor: svc.Actor, project_id: s
         "state": state,
         "nav": nav,
         "view": view,
-        "can_write": state["your_role"] in ("owner", "editor"),
+        "can_write": state["your_role"] in ("owner", "editor") and not state["archived"],
         "is_owner": state["your_role"] == "owner",
         "base_url": request.app.state.settings.base_url,
         "inspector": wb.inspector(db, actor, project_id, q.get("file"), q.get("tab", "changes")),
@@ -248,6 +254,8 @@ def _project_page(request: Request, db: Session, actor: svc.Actor, project_id: s
             "tokens": svc.list_access_tokens(db, actor, project_id),
             "receipts": svc.last_receipts(db, actor, project_id),
             "addable": addable,
+            "aside": lifecycle.set_aside(db, actor, project_id),
+            "trash_days": lifecycle.TRASH_DAYS,
         }
     return _render(request, "project.html", ctx | extra)
 
@@ -312,7 +320,10 @@ def upload_file(
             hook(db, actor, project_id, r)
         if not r["created"]:
             return _back(_return_to(request, project_id), msg=f"{r['name']} is identical to v{r['version']}; nothing new stored.")
-        return _back(_return_to(request, project_id), msg=f"Uploaded {r['name']} v{r['version']}.")
+        # Show the file just uploaded, in the view the person was on.
+        view = dict(parse_qsl(urlparse(_return_to(request, project_id)).query)).get("view")
+        shown = urlencode(({"view": view} if view else {}) | {"file": r["artifact_id"]})
+        return _back(f"/p/{project_id}?{shown}", msg=f"Uploaded {r['name']} v{r['version']}.")
 
     return _post(request, db, project_id, csrf, do, "")
 
@@ -323,7 +334,7 @@ def download(project_id: str, artifact_id: str, request: Request, version: int |
     if actor is None:
         return RedirectResponse("/login", status_code=303)
     try:
-        art, ver = svc.get_version(db, actor, project_id, artifact_id, version)
+        art, ver = svc.get_version(db, actor, project_id, artifact_id, version, archived_ok=True)
     except AppError as e:
         return _render(request, "error.html", {"user": actor.user, "message": e.message}, status=e.status)
     return Response(
@@ -478,6 +489,58 @@ def member_remove(project_id: str, user_id: str, request: Request, csrf: str = F
         return None
 
     return _post(request, db, project_id, csrf, do, "Member removed.")
+
+
+# ---------------------------------------------------------------- rename, archive, delete
+
+
+@router.post("/p/{project_id}/rename")
+def project_rename(project_id: str, request: Request, name: str = Form(""), csrf: str = Form(""), db: Session = DB):
+    return _post(request, db, project_id, csrf, lambda a: lifecycle.rename_project(db, a, project_id, name), "Renamed.")
+
+
+@router.post("/p/{project_id}/archive")
+def project_archive(project_id: str, request: Request, archived: bool = Form(True), csrf: str = Form(""), db: Session = DB):
+    return _post(request, db, project_id, csrf, lambda a: lifecycle.archive_project(db, a, project_id, archived), "Saved.")
+
+
+@router.post("/p/{project_id}/delete")
+def project_delete(project_id: str, request: Request, name: str = Form(""), csrf: str = Form(""), db: Session = DB):
+    return _post(request, db, project_id, csrf, lambda a: _back("/", msg=lifecycle.delete_project(db, a, project_id, name)["message"]), "")
+
+
+@router.post("/p/{project_id}/restore")
+def project_restore(project_id: str, request: Request, csrf: str = Form(""), db: Session = DB):
+    actor = _actor(request, db)
+    if actor is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        _check_csrf(request, csrf)
+        return _back(f"/p/{quote(project_id)}", msg=lifecycle.restore_project(db, actor, project_id)["message"])
+    except AppError as e:
+        db.rollback()
+        return _back("/", err=e.message)
+
+
+@router.post("/p/{project_id}/files/{artifact_id}/rename")
+def file_rename(project_id: str, artifact_id: str, request: Request, name: str = Form(""), csrf: str = Form(""), db: Session = DB):
+    return _post(request, db, project_id, csrf, lambda a: lifecycle.rename_file(db, a, project_id, artifact_id, name), "Renamed.")
+
+
+@router.post("/p/{project_id}/files/{artifact_id}/archive")
+def file_archive(project_id: str, artifact_id: str, request: Request, csrf: str = Form(""), db: Session = DB):
+    return _post(request, db, project_id, csrf, lambda a: lifecycle.archive_file(db, a, project_id, artifact_id), "Archived.")
+
+
+@router.post("/p/{project_id}/files/{artifact_id}/delete")
+def file_delete(project_id: str, artifact_id: str, request: Request, name: str = Form(""), csrf: str = Form(""), db: Session = DB):
+    return _post(request, db, project_id, csrf, lambda a: lifecycle.delete_file(db, a, project_id, artifact_id, name), "Deleted.")
+
+
+@router.post("/p/{project_id}/files/{artifact_id}/restore")
+def file_restore(project_id: str, artifact_id: str, request: Request, csrf: str = Form(""), db: Session = DB):
+    hook = request.app.state.after_upload
+    return _post(request, db, project_id, csrf, lambda a: lifecycle.restore_file(db, a, project_id, artifact_id, hook), "Restored.")
 
 
 # ---------------------------------------------------------------- workspaces (S6)

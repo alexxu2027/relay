@@ -226,6 +226,12 @@ Used the live site in the owner's Chrome, and a throwaway local copy for rough i
 
 Not checked: a phone, a second real device, and real Claude at the permanent address.
 
+## 2026-12-22 (later): four-step build, approved by Alex
+
+**Step 1, rename, archive, delete: done.** `lifecycle.py`, migration `d4b9e2a7c5f1`, ADR 0026, `tests/test_lifecycle.py`. Clicked through in Chrome on a throwaway copy, which showed a counting mistake, now fixed: the file panel counted places from closed checklists again. 367 tests pass.
+
+Still to do: step 2 "Where did this number come from?", step 3 "Ready to send" check, step 4 phones.
+
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).

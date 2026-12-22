@@ -201,7 +201,7 @@ def _tick_fixed(db: Session, project: Project, actor: svc.Actor, art: Artifact, 
 
 def _current_documents(db: Session, project: Project, storage, tmp: Path, exclude: Any = None) -> list:
     blocks, names = [], []
-    for art in db.scalars(select(Artifact).where(Artifact.project_id == project.id)).all():
+    for art in svc.live(db, project):
         if _ext(art.name) not in DOC_EXT or art.id == exclude:
             continue
         ver = _version(db, art, art.current_version)
@@ -216,7 +216,7 @@ def _current_documents(db: Session, project: Project, storage, tmp: Path, exclud
     return blocks, names
 
 
-def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artifact, ver: ArtifactVersion) -> None:
+def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artifact, ver: ArtifactVersion, did: str = "uploaded") -> None:
     ext = _ext(art.name)
     if ext not in SHEET_EXT | DOC_EXT:
         ver.analysis_status = "skipped"
@@ -252,7 +252,7 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
             if stale:
                 item = _open_item(
                     db, project, actor, _describe(stale, f"{art.name} v{ver.version}"),
-                    f"Found automatically when {actor.user.display_name} uploaded {art.name} v{ver.version}.",
+                    f"Found automatically when {actor.user.display_name} {did} {art.name} v{ver.version}.",
                     {"artifact_id": str(art.id), "version": ver.version, "check": "stale_references"},
                 )
             if older:
@@ -263,7 +263,7 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
             stale_all, checked = [], []
             blocks = [type(b)(document=art.name, locator=b.locator, text=b.text) for b in extract_document(_materialize(storage, ver, art.name, tmp))]
             _tick_fixed(db, project, actor, art, ver, blocks)
-            for sheet in db.scalars(select(Artifact).where(Artifact.project_id == project.id)).all():
+            for sheet in svc.live(db, project):
                 if _ext(sheet.name) not in SHEET_EXT or sheet.current_version < 2:
                     continue
                 cur = _version(db, sheet, sheet.current_version)
@@ -290,7 +290,7 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
                     continue  # every place is already on an open checklist for this spreadsheet
                 _open_item(
                     db, project, actor, _describe(fresh, f"{sheet.name} v{cur.version}"),
-                    f"Found automatically when {actor.user.display_name} uploaded {art.name} v{ver.version}.",
+                    f"Found automatically when {actor.user.display_name} {did} {art.name} v{ver.version}.",
                     {"artifact_id": str(art.id), "version": ver.version, "check": "stale_references", "model_artifact_id": str(sheet.id),
                      "keys": sorted({svc.stale_key(asdict(f)) for f in fresh})},
                 )
@@ -309,13 +309,13 @@ def _ai_text(storage, art: Artifact, ver: ArtifactVersion) -> list[dict]:
 
 def run_after_upload(storage):
     """Builds the hook the API and web upload handlers call, in the same transaction."""
-    def hook(db: Session, actor: svc.Actor, project_id: Any, result: dict) -> dict:
+    def hook(db: Session, actor: svc.Actor, project_id: Any, result: dict, did: str = "uploaded") -> dict:
         project = db.get(Project, svc._uuid(project_id, "project"))
         art = db.get(Artifact, svc._uuid(result["artifact_id"], "file"))
         ver = _version(db, art, result["version"])
         try:
             with db.begin_nested():
-                analyze(db, storage, actor, project, art, ver)
+                analyze(db, storage, actor, project, art, ver, did)
         except Exception as exc:
             ver.analysis_status = "failed"
             ver.analysis_error = f"{type(exc).__name__}: could not read this file's contents."

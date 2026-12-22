@@ -165,7 +165,7 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
     replaced_by: dict[str, dict] = {}
     for v, a in db.execute(
         select(ArtifactVersion, Artifact).join(Artifact, Artifact.id == ArtifactVersion.artifact_id)
-        .where(ArtifactVersion.project_id == project.id, ArtifactVersion.review.is_not(None))
+        .where(ArtifactVersion.project_id == project.id, ArtifactVersion.review.is_not(None), Artifact.archived_at.is_(None), Artifact.deleted_at.is_(None))
     ).all():
         for x in (v.review or {}).get("replaces") or []:
             replaced_by[x] = {"name": a.name, "version": v.version, "agreed": bool((v.review or {}).get("agreed"))}
@@ -177,7 +177,7 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
             art = db.scalar(select(Artifact).where(Artifact.project_id == project.id, Artifact.id == svc._uuid(e.ref_id)))
             m = _VERSION_IN_SUMMARY.search(e.summary)
             ver = None
-            if art is not None and m:
+            if art is not None and art.archived_at is None and art.deleted_at is None and m:
                 ver = db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == art.id, ArtifactVersion.version == int(m.group(1))))
             if ver is None:
                 entries.append(base | {"type": "line", "text": e.summary})
@@ -279,7 +279,7 @@ def timeline(db, actor: svc.Actor, project_id: Any, limit: int = 120) -> dict:
 
 def inspector(db, actor: svc.Actor, project_id: Any, artifact_id: str | None, tab: str) -> dict | None:
     project, role = svc._membership(db, actor, project_id, "read")
-    arts = db.scalars(select(Artifact).where(Artifact.project_id == project.id)).all()
+    arts = svc.live(db, project)
     if not arts:
         return None
     art = None
@@ -294,11 +294,18 @@ def inspector(db, actor: svc.Actor, project_id: Any, artifact_id: str | None, ta
     info = svc._version_dict(db, art, ver)
     tab = tab if tab in ("changes", "stale", "versions") else "changes"
     places: list[dict] = []
-    for it in _check_items(db, project):
+    listed: set[tuple] = set()
+    # Open checklists first. A closed one only adds what was ticked on it: its other places were
+    # either taken over by a newer checklist or no longer matter.
+    for it in sorted(_check_items(db, project), key=lambda i: (i.status != "open", -i.number)):
         src = it.source or {}
         mine = str(art.id) in (src.get("artifact_id"), src.get("model_artifact_id"))
+        model = src.get("model_artifact_id") or src.get("artifact_id")
         for p in _places(db, project, it):
+            if (it.status != "open" and not p["done"]) or (model, p["key"]) in listed:
+                continue
             if (_is_sheet(art.name) and mine) or p.get("document") == art.name:
+                listed.add((model, p["key"]))
                 places.append(p)
     analysis = ver.analysis or {}
     return {

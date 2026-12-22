@@ -35,7 +35,7 @@ Files are stored under their SHA-256 hash and checked against it on every read. 
 |---|---|---|
 | `RELAY_CLEANUP_MINUTES` | `60` | How often the app deletes expired logins, codes, invites and markers. `0` turns the timer off. |
 
-Run it by hand with `uv run relay-admin cleanup` (add `--dry-run` to only count). It deletes: OAuth requests past expiry; OAuth codes 1 day after expiry or use; refresh tokens, sessions and access tokens 7 days after expiry or revocation (an access token still linked to a live refresh token is kept); invites 30 days after expiry or use; expired editing claims; repeat-request records older than 30 days. It never deletes users, projects, file versions, log items, events or receipts.
+Run it by hand with `uv run relay-admin cleanup` (add `--dry-run` to only count). It deletes: OAuth requests past expiry; OAuth codes 1 day after expiry or use; refresh tokens, sessions and access tokens 7 days after expiry or revocation (an access token still linked to a live refresh token is kept); invites 30 days after expiry or use; expired editing claims; repeat-request records older than 30 days. It never deletes users, projects, file versions, log items, events or receipts. The app's own timer also empties the trash: projects and files deleted more than 30 days ago (ADR 0026).
 
 ## Rate limits and quotas (S3)
 

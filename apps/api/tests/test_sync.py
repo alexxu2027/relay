@@ -192,3 +192,35 @@ def test_bad_token_is_reported(server, team, tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         sync_main(["init", str(tmp_path / "x"), "--server", server, "--project", pid])
     assert "rejected the token" in str(e.value)
+
+
+def _set_aside(app, what):
+    from sqlalchemy import select
+
+    from relay_api.models import Artifact, utcnow
+
+    with app.state.transaction() as db:
+        art = db.scalar(select(Artifact))
+        if what == "renamed":
+            art.name = "New name.txt"
+        else:
+            setattr(art, f"{what}_at", utcnow())
+
+
+@pytest.mark.parametrize("what", ["archived", "deleted", "renamed"])
+def test_a_file_set_aside_in_relay_is_not_uploaded_again(pair, app, what):
+    a, b, a_dir, b_dir, alice, _, pid = pair
+    (a_dir / "Notes.txt").write_bytes(b"v1")
+    sync(a, "Alice")
+    _set_aside(app, what)
+    (a_dir / "Notes.txt").write_bytes(b"my later edit")
+    for _ in range(2):
+        rep = sync(a, "Alice")
+        assert not rep.uploaded and "archived, deleted or renamed" in " ".join(rep.warnings)
+    assert (a_dir / "Notes.txt").read_bytes() == b"my later edit"
+    names = [f["name"] for f in alice.get(f"/v1/projects/{pid}/state").json()["files"]]
+    assert names == (["New name.txt"] if what == "renamed" else [])
+    if what != "renamed":  # a folder that never synced it before can't bring it back either
+        (b_dir / "Notes.txt").write_bytes(b"old copy")
+        rep = sync(b, "Bob")
+        assert not rep.uploaded and "Nothing was saved" in " ".join(rep.warnings)

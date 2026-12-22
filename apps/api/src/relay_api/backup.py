@@ -31,6 +31,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.engine import Engine
 
 from .models import Base
+from .services import CONTENT_LOCK
 from .storage import KEY_RE, Storage
 
 FORMAT = "relay-backup/1"
@@ -120,7 +121,9 @@ def backup(engine: Engine, storage: Storage, out: Path) -> dict:
     manifest: dict[str, Any] = {"format": FORMAT, "tables": {}, "files": {}}
     keys: set[str] = set()
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
-        with conn.begin():
+        # Keeps the cleanup from erasing a stored file between reading the rows and copying it.
+        with conn.begin(), engine.connect() as hold, hold.begin():
+            hold.execute(text("select pg_advisory_xact_lock_shared(:k)"), {"k": CONTENT_LOCK})
             manifest["schema_revision"] = conn.execute(text("select version_num from alembic_version")).scalar_one()
             manifest["taken_at"] = conn.execute(text("select now()")).scalar_one().isoformat()
             for t in _tables():
@@ -135,10 +138,10 @@ def backup(engine: Engine, storage: Storage, out: Path) -> dict:
                             keys.add(row["storage_key"])
                 manifest["tables"][t.name] = {"rows": n, "sha256": _sha_file(path)}
 
-    for key in sorted(keys):
-        data = storage.get(key)  # re-checks the hash; a damaged source file fails the backup
-        (out / "files" / key).write_bytes(data)
-        manifest["files"][key] = len(data)
+            for key in sorted(keys):
+                data = storage.get(key)  # re-checks the hash; a damaged source file fails the backup
+                (out / "files" / key).write_bytes(data)
+                manifest["files"][key] = len(data)
 
     tmp = out / "manifest.json.tmp"
     tmp.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")

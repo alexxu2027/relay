@@ -265,7 +265,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     from .maintenance import CleanupTimer
 
-    app.state.cleanup = CleanupTimer(app.state.transaction, settings.cleanup_minutes)
+    app.state.cleanup = CleanupTimer(app.state.transaction, settings.cleanup_minutes, app.state.storage)
     app.router.on_startup.append(app.state.cleanup.start)
     app.router.on_shutdown.append(app.state.cleanup.stop)
 

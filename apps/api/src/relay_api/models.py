@@ -14,10 +14,12 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -115,6 +117,9 @@ class Project(Base):
     owner_id: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("users.id"))
     revision: Mapped[int] = mapped_column(BigInteger, default=0)
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    archived_at: Mapped[datetime | None] = mapped_column(TS)  # read-only until brought back
+    deleted_at: Mapped[datetime | None] = mapped_column(TS)  # in the trash; removed for good later
+    deleted_by: Mapped[uuid.UUID | None] = mapped_column(ID, ForeignKey("users.id"))
 
 
 class ProjectMember(Base):
@@ -149,9 +154,13 @@ class Artifact(Base):
     name: Mapped[str] = mapped_column(String(255))
     current_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    archived_at: Mapped[datetime | None] = mapped_column(TS)  # out of the list, checks and AI reads
+    deleted_at: Mapped[datetime | None] = mapped_column(TS)
+    deleted_by: Mapped[uuid.UUID | None] = mapped_column(ID, ForeignKey("users.id"))
     __table_args__ = (
         UniqueConstraint("project_id", "id", name="uq_artifact_tenant"),
-        UniqueConstraint("project_id", "name", name="uq_artifact_name"),
+        # A name in the trash can be used again.
+        Index("uq_artifact_name", "project_id", "name", unique=True, postgresql_where=text("deleted_at IS NULL")),
     )
 
 

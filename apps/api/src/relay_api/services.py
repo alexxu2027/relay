@@ -240,7 +240,18 @@ def effective_role(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> st
     return role
 
 
-def _membership(db: Session, actor: Actor, project_id: Any, need: str, lock: bool = False) -> tuple[Project, str]:
+ARCHIVED = "This project is archived, so nothing in it can change. An owner can bring it back under People and setup."
+CONTENT_LOCK = 7_265_114  # held (shared) while stored contents are written or backed up; see lifecycle.purge
+
+
+def live(db: Session, project: Project) -> list[Artifact]:
+    """The project's files, without archived and deleted ones."""
+    return list(db.scalars(
+        select(Artifact).where(Artifact.project_id == project.id, Artifact.archived_at.is_(None), Artifact.deleted_at.is_(None)).order_by(Artifact.name)
+    ).all())
+
+
+def _membership(db: Session, actor: Actor, project_id: Any, need: str, lock: bool = False, deleted_ok: bool = False) -> tuple[Project, str]:
     """need: read | write | review | owner. Unknown project, non-member, or a token scoped to
     another project all produce the same NotFound, so existence is never revealed."""
     pid = _uuid(project_id, "project")
@@ -269,6 +280,8 @@ def _membership(db: Session, actor: Actor, project_id: Any, need: str, lock: boo
         project = db.scalar(select(Project).where(Project.id == pid))
         if project is None:
             raise NotFound(PROJECT_NOT_FOUND)
+    if project.deleted_at is not None and not deleted_ok:
+        raise NotFound(PROJECT_NOT_FOUND)
     if need == "write":
         if ROLE_RANK[role] < ROLE_RANK["editor"]:
             raise Forbidden("Viewers cannot change this project.")
@@ -284,6 +297,8 @@ def _membership(db: Session, actor: Actor, project_id: Any, need: str, lock: boo
             raise Forbidden("Only the project owner can do this.")
         if not actor.is_person_session:
             raise Forbidden("This needs a signed-in person.")
+    if project.archived_at is not None and need in ("write", "review"):
+        raise Forbidden(ARCHIVED)
     return project, role
 
 
@@ -347,7 +362,7 @@ def create_project(db: Session, actor: Actor, name: str, max_projects: int = 0, 
     if max_projects:
         # Lock the user's row so two simultaneous creates can't both slip under the cap.
         db.execute(select(User.id).where(User.id == actor.user.id).with_for_update())
-        owned = db.scalar(select(func.count()).select_from(Project).where(Project.owner_id == actor.user.id))
+        owned = db.scalar(select(func.count()).select_from(Project).where(Project.owner_id == actor.user.id, Project.deleted_at.is_(None)))
         if owned >= max_projects:
             raise QuotaExceeded(f"You can own at most {max_projects} projects.")
     project = Project(name=name, owner_id=actor.user.id, workspace_id=ws.id, revision=0)
@@ -359,7 +374,7 @@ def create_project(db: Session, actor: Actor, name: str, max_projects: int = 0, 
     return project
 
 
-def list_projects(db: Session, actor: Actor) -> list[dict]:
+def list_projects(db: Session, actor: Actor, deleted: bool = False) -> list[dict]:
     """Projects the actor can open: their project memberships plus every project in a
     workspace they own or administer."""
     uid = actor.user.id
@@ -371,6 +386,7 @@ def list_projects(db: Session, actor: Actor) -> list[dict]:
         .join(Workspace, Workspace.id == Project.workspace_id)
         .outerjoin(ProjectMember, (ProjectMember.project_id == Project.id) & (ProjectMember.user_id == uid))
         .where((ProjectMember.user_id.is_not(None)) | Project.workspace_id.in_(admin_ws))
+        .where(Project.deleted_at.is_not(None) if deleted else Project.deleted_at.is_(None))
         .order_by(Project.created_at)
     )
     if actor.token.kind == "access":
@@ -383,6 +399,8 @@ def list_projects(db: Session, actor: Actor) -> list[dict]:
             "revision": p.revision,
             "workspace_id": str(p.workspace_id),
             "workspace": ws_name,
+            "archived": p.archived_at is not None,
+            **({"deleted_at": _iso(p.deleted_at)} if deleted else {}),
         }
         for p, role, ws_name, is_admin in db.execute(q).all()
     ]
@@ -410,6 +428,8 @@ def invite_preview(db: Session, raw_token: str) -> dict:
     if inv is None or inv.used_at is not None or inv.expires_at <= utcnow():
         raise NotFound("This invite link is invalid, used or expired.")
     project = db.get(Project, inv.project_id)
+    if project.deleted_at is not None:
+        raise NotFound("This invite link is invalid, used or expired.")
     inviter = db.get(User, inv.created_by)
     return {"project_name": project.name, "role": inv.role, "invited_by": inviter.display_name}
 
@@ -423,6 +443,8 @@ def accept_invite(db: Session, actor: Actor, raw_token: str) -> dict:
     if inv is None or inv.used_at is not None or inv.expires_at <= utcnow():
         raise NotFound("This invite link is invalid, used or expired.")
     project = db.scalar(select(Project).where(Project.id == inv.project_id).with_for_update())
+    if project.deleted_at is not None:
+        raise NotFound("This invite link is invalid, used or expired.")
     member = db.get(ProjectMember, (project.id, actor.user.id))
     if member is None:
         db.add(ProjectMember(project_id=project.id, user_id=actor.user.id, role=inv.role))
@@ -477,13 +499,20 @@ def upload_version(
     # name wins, for projects that already hold both.
     art = db.scalar(
         select(Artifact)
-        .where(Artifact.project_id == project.id, func.lower(Artifact.name) == func.lower(name))
+        .where(Artifact.project_id == project.id, func.lower(Artifact.name) == func.lower(name), Artifact.deleted_at.is_(None))
         .order_by((Artifact.name == name).desc(), Artifact.created_at)
         .limit(1)
         .with_for_update()
     )
     if art is not None:
         name = art.name
+        if art.archived_at is not None:
+            raise Conflict(f"Nothing was saved: {name} is archived in this project. Restore it under People and setup, or save under another name.", {"archived": True})
+    elif actor.via == "sync" and db.scalar(
+        select(Artifact.id).where(Artifact.project_id == project.id, func.lower(Artifact.name) == func.lower(name), Artifact.deleted_at.is_not(None)).limit(1)
+    ):
+        # The folder helper sees a file nobody told it was deleted. Don't bring it back by itself.
+        raise Conflict(f"Nothing was saved: {name} was deleted from this project. An owner can restore it, or add it again on the project page.", {"deleted": True})
     current = 0 if art is None else art.current_version
     if expected_version is None:
         raise Invalid("expected_version is required (0 for a new file).", {"current_version": current})
@@ -534,6 +563,7 @@ def upload_version(
         art = Artifact(project_id=project.id, name=name, current_version=0)
         db.add(art)
         db.flush()
+    db.execute(text("select pg_advisory_xact_lock_shared(:k)"), {"k": CONTENT_LOCK})
     storage.put(sha, data)
     ver = ArtifactVersion(
         project_id=project.id,
@@ -595,11 +625,11 @@ def _version_dict(db: Session, art: Artifact, ver: ArtifactVersion) -> dict:
     }
 
 
-def _artifact(db: Session, project: Project, artifact_id: Any) -> Artifact:
+def _artifact(db: Session, project: Project, artifact_id: Any, archived_ok: bool = False) -> Artifact:
     art = db.scalar(
         select(Artifact).where(Artifact.project_id == project.id, Artifact.id == _uuid(artifact_id, "file"))
     )
-    if art is None:
+    if art is None or art.deleted_at is not None or (art.archived_at is not None and not archived_ok):
         raise NotFound("File not found.")
     return art
 
@@ -613,9 +643,9 @@ def list_versions(db: Session, actor: Actor, project_id: Any, artifact_id: Any) 
     return [_version_dict(db, art, v) for v in vers]
 
 
-def get_version(db: Session, actor: Actor, project_id: Any, artifact_id: Any, version: int | None) -> tuple[Artifact, ArtifactVersion]:
+def get_version(db: Session, actor: Actor, project_id: Any, artifact_id: Any, version: int | None, archived_ok: bool = False) -> tuple[Artifact, ArtifactVersion]:
     project, _ = _membership(db, actor, project_id, "read")
-    art = _artifact(db, project, artifact_id)
+    art = _artifact(db, project, artifact_id, archived_ok)
     v = art.current_version if version is None else version
     ver = db.scalar(
         select(ArtifactVersion).where(
@@ -790,7 +820,7 @@ def _pending_replacements(db: Session, project: Project, item: LogItem) -> list[
     """Saved versions, not yet agreed with, that say they replace this item."""
     rows = db.execute(
         select(ArtifactVersion, Artifact.name).join(Artifact, Artifact.id == ArtifactVersion.artifact_id)
-        .where(ArtifactVersion.project_id == project.id, ArtifactVersion.review.is_not(None))
+        .where(ArtifactVersion.project_id == project.id, ArtifactVersion.review.is_not(None), Artifact.archived_at.is_(None), Artifact.deleted_at.is_(None))
     ).all()
     out = []
     for ver, name in rows:
@@ -919,7 +949,8 @@ def stale_places(db: Session, project: Project, item: LogItem) -> list[dict]:
         return []
     from .analysis import _short  # local import: analysis imports this module
 
-    refs = (ver.analysis or {}).get("stale_references") or []
+    here = {a.name for a in live(db, project)}  # places in archived or deleted documents don't count
+    refs = [r for r in (ver.analysis or {}).get("stale_references") or [] if r.get("document") in here]
     if src.get("for_document"):
         refs = [r for r in refs if r.get("document") == src["for_document"]]
     if src.get("keys") is not None:  # this item lists only these places (others were already on an open list)
@@ -1038,7 +1069,7 @@ def list_log(db: Session, actor: Actor, project_id: Any, statuses: set[str] | No
 
 def _files(db: Session, project: Project) -> list[dict]:
     out = []
-    arts = db.scalars(select(Artifact).where(Artifact.project_id == project.id).order_by(Artifact.name)).all()
+    arts = live(db, project)
     now = utcnow()
     for art in arts:
         ver = db.scalar(
@@ -1071,6 +1102,7 @@ def get_state(db: Session, actor: Actor, project_id: Any) -> dict:
         "name": project.name,
         "revision": project.revision,
         "your_role": role,
+        "archived": project.archived_at is not None,
         "workspace_id": str(project.workspace_id),
         "members": [{"user_id": str(u), "name": n, "role": r} for u, n, r in members],
         "files": _files(db, project),
@@ -1350,7 +1382,7 @@ def get_workspace(db: Session, actor: Actor, workspace_id: Any) -> dict:
     projects = db.execute(
         select(Project.id, Project.name, ProjectMember.role)
         .outerjoin(ProjectMember, (ProjectMember.project_id == Project.id) & (ProjectMember.user_id == actor.user.id))
-        .where(Project.workspace_id == ws.id)
+        .where(Project.workspace_id == ws.id, Project.deleted_at.is_(None))
         .order_by(Project.created_at)
     ).all()
     admin = role in ("owner", "admin")

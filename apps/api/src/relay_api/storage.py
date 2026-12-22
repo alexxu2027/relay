@@ -48,6 +48,7 @@ class Storage(Protocol):
     def put(self, sha256: str, data: bytes) -> str: ...
     def get(self, key: str) -> bytes: ...
     def exists(self, key: str) -> bool: ...
+    def delete(self, key: str) -> None: ...
     def iter_keys(self) -> Iterator[str]: ...
     def check(self) -> None: ...
 
@@ -90,6 +91,9 @@ class LocalStorage:
 
     def exists(self, key: str) -> bool:
         return self._path(key).is_file()
+
+    def delete(self, key: str) -> None:
+        self._path(key).unlink(missing_ok=True)
 
     def iter_keys(self) -> Iterator[str]:
         for sub in sorted(self.root.iterdir()) if self.root.exists() else []:
@@ -167,6 +171,12 @@ class S3Storage:
             if self._missing(exc):
                 return False
             raise StorageError(f"could not check object: {type(exc).__name__}") from exc
+
+    def delete(self, key: str) -> None:
+        try:
+            self.client.delete_object(Bucket=self.bucket, Key=self._key(key))
+        except Exception as exc:
+            raise StorageError(f"could not delete object: {type(exc).__name__}") from exc
 
     def iter_keys(self) -> Iterator[str]:
         paginator = self.client.get_paginator("list_objects_v2")
