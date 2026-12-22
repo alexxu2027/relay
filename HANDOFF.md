@@ -203,11 +203,11 @@ with real Claude is next (`docs/file-experiment.md`).
 - **Fixed:** the Connect page showed an app's first registered address instead of the one receiving access; notes with line breaks could forge sections of the AI brief; the rate limiter trusted a made-up `X-Forwarded-For` entry; request bodies had no overall size limit; Office files had no unpacked-size or XML-entity limit. The Connect page also now says what write access really allows.
 - **Added:** Content-Security-Policy and no framing on pages, HSTS and hidden API docs on https, `RELAY_SIGNUP=invite`.
 - Tests: `test_guard.py`, `test_safety.py`. Still open: ISSUES S1 to S6.
-- Tailscale is installed on the desktop but signed out; Alex will sign in later.
+- Tailscale is installed on the desktop, signed in, and allowed to use Funnel.
 
 ## 2026-12-21 (later): Ready for the pilot, except the sign-in
 
-- **`scripts/start-relay.ps1`** runs Relay at its permanent Tailscale address with invite-only sign-up and a fixed link secret. `-Local` serves this PC only. The first account needs no invite, so public mode refuses to start until one exists: run `-Local` and sign up first. Verified: `-Local`, and refusal while Tailscale is signed out. **Not yet run: the public mode.** Check there that `X-Forwarded-For` carries the visitor's real address.
+- **`scripts/start-relay.ps1`** runs Relay at its permanent Tailscale address with invite-only sign-up and a fixed link secret. `-Local` serves this PC only. The first account needs no invite, so public mode refuses to start until one exists: run `-Local` and sign up first. Verified 2026-12-21: `-Local`, refusal while Tailscale is signed out, and public mode at `https://relay.tail600432.ts.net` (pages load over HTTPS, strangers can't sign up, `/mcp` needs a login, and Funnel passes on the visitor's real address and drops a made-up `X-Forwarded-For`). These checks ran from the desktop through Funnel's public address. Not yet opened from another device, and Claude has not yet connected to it.
 - **`scripts/schedule-backup.ps1`** set up a daily task on the desktop (13:00, newest 14 kept, `%USERPROFILE%\Relay backups`). It uses the new `relay-admin backup-daily`, which checks each backup before removing old ones. Same disk as Relay: no protection from a dead disk.
 - **Guard test with real Claude:** `docs/guard-test.md`, files from `scripts/make_guard_test_files.py`. Not run yet.
 - **Pilot:** `docs/pilot-guide.md` (for the teammate) and `docs/pilot-session.md` (for the host).
@@ -216,7 +216,7 @@ with real Claude is next (`docs/file-experiment.md`).
 ## Next (needs people)
 
 0. Done 2026-12-10: solo test with real Claude (see above).
-1. Alex: sign in to Tailscale, create the first account with `start-relay.ps1 -Local`, then run `start-relay.ps1`. Then run `docs/guard-test.md`.
+1. Alex (put off to a later day on 2026-12-21): run `start-relay.ps1`, then `docs/guard-test.md` with real Claude. Tailscale and the first account are ready.
 2. Live session with both pilot users on the real app: sign up, invite, connect Claude (try OAuth "Sign in", then the header token as fallback), run relay-sync on both machines, and redo the Sphere workflow on synthetic files. Record the results for ISSUES U1, U2, U4, U5, U6.
 - Dev machine: PostgreSQL 17 runs as a Windows service on 127.0.0.1:5432. The superuser password is in the repo's ignored `.env`.
 
