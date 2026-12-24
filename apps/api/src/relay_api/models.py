@@ -358,6 +358,27 @@ class ContextReceipt(Base):
     at: Mapped[datetime] = mapped_column(TS, default=utcnow)
 
 
+class PictureReading(Base):
+    """The numbers somebody's AI read off one picture in a document. `picture` stands for the exact
+    picture, so a reading carries over to later versions until the picture is replaced."""
+
+    __tablename__ = "picture_readings"
+    id: Mapped[uuid.UUID] = mapped_column(ID, primary_key=True, default=new_id)
+    project_id: Mapped[uuid.UUID] = mapped_column(ID)
+    artifact_id: Mapped[uuid.UUID] = mapped_column(ID)
+    picture: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(Text, default="")
+    numbers: Mapped[list] = mapped_column(JSONB)  # [{"text", "label", "period"}]
+    unreadable: Mapped[str] = mapped_column(Text, default="")  # what the AI couldn't read, in words
+    read_by: Mapped[uuid.UUID] = mapped_column(ID, ForeignKey("users.id"))
+    read_via: Mapped[str] = mapped_column(String(20), default="connector")
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (
+        ForeignKeyConstraint(["project_id", "artifact_id"], ["artifacts.project_id", "artifacts.id"], ondelete="CASCADE"),
+        UniqueConstraint("artifact_id", "picture", name="uq_picture_reading"),
+    )
+
+
 class NumberLink(Base):
     """The model cell a person confirmed for a number in a document. No cell: not from a model.
     `key` stands for the words around the number, so it carries over to later versions."""

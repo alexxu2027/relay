@@ -22,8 +22,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from relay_artifacts import diff_workbooks, find_moves, find_stale_references
+from relay_artifacts import diff_workbooks, find_moves, find_stale_references, in_picture, plain_place
 
+from . import pictures
 from . import services as svc
 from .models import Artifact, ArtifactVersion, LogItem, LogItemHistory, NumberLink, Project
 from .reader import batch, extract_document, extract_workbook, scan_file
@@ -59,6 +60,8 @@ def _short(locator: str) -> str:
     """Turn an extractor locator into words a person can find in the file.
     Shape names ("TextBox 3") mean nothing to people, so slides keep only the part that helps:
     speaker notes, or a table cell's row and column."""
+    if picture := plain_place(locator):
+        return picture
     if not locator.startswith("slide "):
         return locator
     slide, _, part = locator.partition(", ")
@@ -183,9 +186,10 @@ def _listed_places(db: Session, project: Project, sheet_id: str) -> set[str]:
     return out
 
 
-def _tick_fixed(db: Session, project: Project, actor: svc.Actor, art: Artifact, ver: ArtifactVersion, blocks: list) -> None:
+def _tick_fixed(db: Session, project: Project, actor: svc.Actor, art: Artifact, ver: ArtifactVersion, blocks: list, unread: list, only_pictures: bool = False) -> None:
     """A new version of a document: tick every open place in it that no longer has the old
-    number (the text at that spot changed, or the spot is gone)."""
+    number (the text at that spot changed, or the spot is gone). A place in a picture stays open
+    while the file has pictures nobody has read: the new one may have the same old number."""
     text = {b.locator: b.text for b in blocks}
     items = db.scalars(select(LogItem).where(LogItem.project_id == project.id, LogItem.kind == "open_item", LogItem.status == "open")).all()
     for it in items:
@@ -194,7 +198,7 @@ def _tick_fixed(db: Session, project: Project, actor: svc.Actor, art: Artifact, 
         done = set((it.source or {}).get("done") or [])
         fixed = {
             p["key"] for p in svc.stale_places(db, project, it)
-            if p["key"] not in done and p.get("document") == art.name and p.get("matched_text") not in text.get(p.get("locator"), "")
+            if p["key"] not in done and not (unread if plain_place(p.get("locator", "")) else only_pictures) and p.get("document") == art.name and p.get("matched_text") not in text.get(p.get("locator"), "")
         }
         if fixed:
             svc.auto_tick_places(db, project, actor, it, fixed, f"{art.name} v{ver.version} saved")
@@ -211,6 +215,7 @@ def _current_documents(db: Session, project: Project, storage, tmp: Path, exclud
         try:
             for b in extract_document(_materialize(storage, ver, art.name, tmp)):
                 blocks.append(type(b)(document=art.name, locator=b.locator, text=b.text))
+            blocks += pictures.blocks(db, art, pictures.status(db, storage, art, ver))
             names.append(f"{art.name} v{ver.version}")
         except Exception as exc:  # unreadable document: skip it, note it
             log.warning("could not read %s v%s: %s", art.name, ver.version, type(exc).__name__)
@@ -266,40 +271,68 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
                 _supersede(db, project, actor, older, item, f"{art.name} v{ver.version} checked: nothing left to update")
         else:
             # A document: compare it with the latest change of every spreadsheet in the project.
-            stale_all, checked = [], []
             blocks = [type(b)(document=art.name, locator=b.locator, text=b.text) for b in extract_document(_materialize(storage, ver, art.name, tmp))]
-            _tick_fixed(db, project, actor, art, ver, blocks)
-            for sheet in svc.live(db, project):
-                if _ext(sheet.name) not in SHEET_EXT or sheet.current_version < 2:
-                    continue
-                cur = _version(db, sheet, sheet.current_version)
-                try:
-                    new = extract_workbook(_materialize(storage, cur, sheet.name, tmp))
-                except Exception as exc:
-                    log.warning("could not read %s: %s", sheet.name, type(exc).__name__)
-                    continue
-                found = find_stale_references(_earlier_values(db, storage, sheet, cur, new, tmp), new, blocks)
-                checked.append(f"{sheet.name} v{cur.version}")
-                if found:
-                    stale_all.append((sheet, cur, found))
+            state = pictures.status(db, storage, art, ver)
+            blocks += pictures.blocks(db, art, state)
+            _tick_fixed(db, project, actor, art, ver, blocks, pictures.unread(state))
+            stale_all, checked = _against_models(db, project, storage, blocks, tmp)
             found_all = [s for _, _, f in stale_all for s in f]
             ver.analysis = {
                 "summary": (f"Checked against {', '.join(checked)}: {_stale_summary(found_all)}" if checked else None),
                 "checked_against": checked,
-                "stale_references": [asdict(s) for _, _, f in stale_all for s in f],
+                "stale_references": [asdict(s) for s in found_all],
             }
             ver.analysis_status = "done"
-            for sheet, cur, found in stale_all:
-                listed = _listed_places(db, project, str(sheet.id))
-                fresh = [f for f in found if svc.stale_key(asdict(f)) not in listed]
-                if not fresh:
-                    continue  # every place is already on an open checklist for this spreadsheet
-                _open_item(
-                    db, project, actor, _describe(fresh, f"{sheet.name} v{cur.version}"),
-                    f"Found automatically when {actor.user.display_name} {did} {art.name} v{ver.version}.",
-                    {"artifact_id": str(art.id), "version": ver.version, "check": "stale_references", "model_artifact_id": str(sheet.id),
-                     "keys": sorted({svc.stale_key(asdict(f)) for f in fresh})},
-                )
+            _list_places(db, project, actor, art, ver, stale_all, f"Found automatically when {actor.user.display_name} {did} {art.name} v{ver.version}.")
+
+
+def _against_models(db: Session, project: Project, storage, blocks: list, tmp: Path) -> tuple[list, list[str]]:
+    """Old numbers in these blocks, from the latest change of every spreadsheet in the project."""
+    stale_all, checked = [], []
+    for sheet in svc.live(db, project):
+        if _ext(sheet.name) not in SHEET_EXT or sheet.current_version < 2:
+            continue
+        cur = _version(db, sheet, sheet.current_version)
+        try:
+            new = extract_workbook(_materialize(storage, cur, sheet.name, tmp))
+        except Exception as exc:
+            log.warning("could not read %s: %s", sheet.name, type(exc).__name__)
+            continue
+        found = find_stale_references(_earlier_values(db, storage, sheet, cur, new, tmp), new, blocks)
+        checked.append(f"{sheet.name} v{cur.version}")
+        if found:
+            stale_all.append((sheet, cur, found))
+    return stale_all, checked
+
+
+def _list_places(db: Session, project: Project, actor: svc.Actor, art: Artifact, ver: ArtifactVersion, stale_all: list, reason: str) -> None:
+    """Open a checklist per spreadsheet for the places in a document that aren't on one yet."""
+    for sheet, cur, found in stale_all:
+        listed = _listed_places(db, project, str(sheet.id))
+        fresh = [f for f in found if svc.stale_key(asdict(f)) not in listed]
+        if not fresh:
+            continue  # every place is already on an open checklist for this spreadsheet
+        _open_item(
+            db, project, actor, _describe(fresh, f"{sheet.name} v{cur.version}"), reason,
+            {"artifact_id": str(art.id), "version": ver.version, "check": "stale_references", "model_artifact_id": str(sheet.id),
+             "keys": sorted({svc.stale_key(asdict(f)) for f in fresh})},
+        )
+
+
+def check_picture(db: Session, storage, actor: svc.Actor, project: Project, art: Artifact, ver: ArtifactVersion, picture, blocks: list) -> list:
+    """Somebody's AI has just read a picture: check its numbers. The rest of the document was
+    checked when it was saved, so places people ticked there stay ticked."""
+    with batch(), tempfile.TemporaryDirectory(prefix="relay-") as d:
+        stale_all, _ = _against_models(db, project, storage, blocks, Path(d))
+    found = [s for _, _, f in stale_all for s in f]
+    state = pictures.status(db, storage, art, ver)
+    _tick_fixed(db, project, actor, art, ver, pictures.blocks(db, art, state), pictures.unread(state), only_pictures=True)
+    was = ver.analysis or {}
+    kept = [r for r in was.get("stale_references") or [] if not in_picture(r.get("locator", ""), picture.locator)]
+    ver.analysis = was | {"stale_references": kept + [asdict(s) for s in found]}
+    db.flush()
+    _list_places(db, project, actor, art, ver, stale_all, f"Found automatically when {actor.user.display_name}'s AI read a picture in {art.name} v{ver.version}.")
+    return found
 
 
 def _ai_text(storage, art: Artifact, ver: ArtifactVersion) -> list[dict]:

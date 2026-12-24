@@ -49,6 +49,7 @@ class DocBlock:
     document: str  # file name
     locator: str  # "slide 3, Title 1" / "para 4" / "table 1 r2c3" / "line 7"
     text: str
+    read_by: str = ""  # "Ann's AI" when it was read off a picture (pictures.py)
 
 
 def _is_formula(v: Any) -> bool:
@@ -321,7 +322,7 @@ def extract_document(path: str | Path) -> list[DocBlock]:
 
 def unread_parts(path: str | Path) -> list[str]:
     """What is in the file that `extract_document` doesn't read, in words. Numbers there can't be
-    checked, and people should know that."""
+    checked, and people should know that. Pictures are listed separately, by `list_pictures`."""
     path = Path(path)
     ext = path.suffix.lower()
     check_archive(path)
@@ -334,8 +335,6 @@ def unread_parts(path: str | Path) -> list[str]:
             for s in shapes:
                 if s.shape_type == T.GROUP:
                     walk(s.shapes, n)
-                elif s.shape_type in (T.PICTURE, T.LINKED_PICTURE):
-                    found.setdefault("picture", []).append(n)
                 elif getattr(s, "has_chart", False) and s.has_chart:
                     if not _charts(s)[1]:
                         found.setdefault("chart", []).append(n)
@@ -354,7 +353,6 @@ def unread_parts(path: str | Path) -> list[str]:
         with zipfile.ZipFile(path) as z:
             body = z.read("word/document.xml").decode("utf-8", "replace")
             for what, n in (
-                ("picture", len(re.findall(r"<pic:pic[ >]", body))),
                 ("chart", len(re.findall(r"<c:chart[ >]", body))),
             ):
                 if n:
@@ -370,6 +368,7 @@ def _plural(what: str, n: int) -> str:
 
 
 _TABLE_CELL = re.compile(r"^(?P<base>.* )r(?P<r>\d+)c(?P<c>\d+)$")
+_TITLED = re.compile(r" chart $|\[picture \d+\] $")
 
 
 def with_headings(blocks: list[DocBlock]) -> dict[str, str]:
@@ -379,7 +378,7 @@ def with_headings(blocks: list[DocBlock]) -> dict[str, str]:
     for b in blocks:
         t = _TABLE_CELL.match(b.locator)
         heads = [text.get(f"{t['base']}r{t['r']}c1", ""), text.get(f"{t['base']}r1c{t['c']}", "")] if t else []
-        if t and t["base"].endswith(" chart "):  # a chart's title says what all of it is about
+        if t and _TITLED.search(t["base"]):  # a chart's title says what all of it is about
             heads.append(text.get(f"{t['base']}r1c1", ""))
         out[b.locator] = " | ".join(dict.fromkeys(h for h in [b.text, *heads] if h))
     return out

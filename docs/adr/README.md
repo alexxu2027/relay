@@ -19,3 +19,4 @@ Each record states the decision, why it was made, and what would make us revisit
 | [0030](0030-separate-file-reader.md) | Uploaded files are read in a separate process | Accepted |
 | [0031](0031-chatgpt.md) | Working with ChatGPT | Accepted, live test open |
 | [0032](0032-moved-rows.md) | Inserted rows, columns and renamed sheets in a model | Accepted |
+| [0033](0033-numbers-in-pictures.md) | Numbers inside pictures, read by a connected AI | Accepted, live test open |

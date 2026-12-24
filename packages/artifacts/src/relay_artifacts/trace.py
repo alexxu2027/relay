@@ -53,6 +53,7 @@ class TracedNumber:
     more_sources: int = 0
     suggested: str = ""
     confirmed: bool = False
+    read_by: str = ""  # whose AI read it off a picture
 
 
 @dataclass(frozen=True)
@@ -168,6 +169,12 @@ def trace_numbers(
                 locator=b.locator, text=mention.text, snippet=_snippet(b.text, mention.start, mention.end), status="none", reason="",
             )
             if _decide(row, mention, around, years, index, books, old.get((b.locator, mention.start)), links.get(row.key)):
+                if b.read_by:
+                    row.read_by, row.snippet = b.read_by, _snippet(around, 0, len(b.text))  # a bare number says little
+                    if row.status == "old":  # the reading itself could be wrong
+                        row.status = "check"
+                    if "Read from a picture" not in row.reason:
+                        row.reason += f" Read from a picture by {b.read_by}."
                 out.append(row)
     return out
 

@@ -14,6 +14,7 @@ and still read files the account can read. That would take a container or a sepa
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import sys
@@ -46,8 +47,9 @@ def unpack(v):
 CELL = ("value", "formula", "cache_missing", "label", "header", "unit", "shown_as")
 
 
-def answer(op: str, path: str) -> dict:
+def answer(op: str, path: str, which: str = "") -> dict:
     from .extract import extract_document, extract_workbook, unread_parts
+    from .pictures import list_pictures, picture_bytes
     from .safety import scan_file
 
     if op == "workbook":
@@ -59,6 +61,10 @@ def answer(op: str, path: str) -> dict:
         return {"parts": unread_parts(path)}
     if op == "scan":
         return {"found": scan_file(path)}
+    if op == "pictures":
+        return {"pictures": [[p.id, p.locator, p.places, p.kind, p.size, list(p.crop)] for p in list_pictures(path)]}
+    if op == "picture":
+        return {"data": base64.b64encode(picture_bytes(path, which)).decode()}
     raise ValueError("unknown request")
 
 
@@ -155,7 +161,7 @@ def main() -> None:
     import pptx  # noqa: F401
     from pptx.enum import shapes  # noqa: F401
 
-    from . import extract, safety  # noqa: F401
+    from . import extract, pictures, safety  # noqa: F401
 
     try:
         limits = _windows_limits() if sys.platform == "win32" else _unix_limits()
@@ -175,7 +181,7 @@ def main() -> None:
         allowed.clear()
         allowed.add(os.path.normcase(os.path.abspath(path)))
         try:
-            reply = answer(ask["op"], path)
+            reply = answer(ask["op"], path, str(ask.get("which", "")))
         except BaseException as exc:  # also MemoryError and RecursionError
             reply = {"error": type(exc).__name__}
         say(reply)

@@ -32,9 +32,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 
+from . import pictures
 from . import services as svc
 from .errors import AppError, NotFound
-from .models import ArtifactVersion, AuthToken, User, utcnow
+from .models import Artifact, ArtifactVersion, AuthToken, User, utcnow
 
 LINK_MINUTES = 15
 _KEY = (os.environ.get("RELAY_LINK_SECRET") or secrets.token_hex(32)).encode()
@@ -162,11 +163,28 @@ def save(state, db, actor: svc.Actor, project_id: str, name: str, based_on: int,
         r = hook(db, actor, project_id, r)
     out = summarize(r)
     if r["created"]:
+        out |= _pictures(state, db, r, out)
         out["message"] += " Teammates can agree with it or discuss it in Relay."
         if items:
             out["replaces"] = [f"#{i.number}" for i in items]
             out["message"] += f" When a teammate agrees, {', '.join(out['replaces'])} will be set aside."
     return out
+
+
+def _pictures(state, db, r: dict, out: dict) -> dict:
+    """Pictures in the saved file that nobody has read, so the AI that made them can say what's in them."""
+    ver = db.get(ArtifactVersion, svc._uuid(r["version_id"])) if r.get("version_id") else None
+    ver = ver or db.scalar(select(ArtifactVersion).where(ArtifactVersion.artifact_id == svc._uuid(r["artifact_id"]), ArtifactVersion.version == r["version"]))
+    art = db.get(Artifact, ver.artifact_id)
+    try:
+        todo = [p for p in pictures.unread(pictures.status(db, state.storage, art, ver)) if not pictures.problem(p)]
+    except Exception:  # an unreadable file; the change check already says so
+        return {}
+    if not todo:
+        return {}
+    what = "a picture" if len(todo) == 1 else f"{len(todo)} pictures"
+    return {"pictures_to_read": [{"picture": p.id[:16], "place": p.places} for p in todo],
+            "message": out["message"] + f" It has {what} Relay can't read. Call open_picture and then save_picture_numbers for each, so their numbers are checked too."}
 
 
 def summarize(r: dict) -> dict:

@@ -11,6 +11,7 @@ Nothing the process says is trusted: it answers in JSON, and every value is chec
 from __future__ import annotations
 
 import atexit
+import base64
 import json
 import logging
 import os
@@ -22,7 +23,7 @@ from contextvars import ContextVar
 from pathlib import Path
 
 import relay_artifacts
-from relay_artifacts import Cell, DocBlock, UnsupportedFile, WorkbookCells
+from relay_artifacts import Cell, DocBlock, Picture, UnsupportedFile, WorkbookCells
 from relay_artifacts.safety import UnsafeFile
 from relay_artifacts.worker import unpack
 
@@ -89,14 +90,14 @@ class _Worker:
             raise UnreadableFile("odd answer")
         return reply
 
-    def ask(self, op: str, path: Path) -> dict:
+    def ask(self, op: str, path: Path, which: str = "") -> dict:
         if not self.ready:
             limits = self._line(START_SECONDS).get("ready")
             if not isinstance(limits, list) or len(limits) < 2:
                 log.warning("the file reader started without all its limits: %s", str(limits)[:200])
             self.ready = True
         try:
-            self.p.stdin.write(json.dumps({"op": op, "path": str(path)}).encode() + b"\n")
+            self.p.stdin.write(json.dumps({"op": op, "path": str(path), "which": which}).encode() + b"\n")
             self.p.stdin.flush()
         except OSError as exc:
             raise UnreadableFile("the reader stopped") from exc
@@ -169,13 +170,13 @@ def batch():
             holder[0].close()
 
 
-def _ask(op: str, path: str | Path) -> dict:
+def _ask(op: str, path: str | Path, which: str = "") -> dict:
     with batch():
         holder = _current.get()
         if holder[0] is None or not holder[0].alive:
             holder[0] = _spare.take()
         try:
-            return holder[0].ask(op, Path(path))
+            return holder[0].ask(op, Path(path), which)
         except (KeyError, TypeError, ValueError) as exc:
             raise UnreadableFile("odd answer") from exc
 
@@ -219,6 +220,26 @@ def unread_parts(path: str | Path) -> list[str]:
         return relay_artifacts.unread_parts(path)
     r = _ask("unread", path)
     return _checked(lambda: [_text(p) for p in r["parts"]])
+
+
+def _picture(row: list) -> Picture:
+    key, locator, places, kind, size, crop = row
+    left, top, right, bottom = (float(x) for x in crop)
+    return Picture(_text(key), _text(locator), _text(places), _text(kind), int(size), (left, top, right, bottom))
+
+
+def list_pictures(path: str | Path) -> list[Picture]:
+    if _mode == "inline":
+        return relay_artifacts.list_pictures(path)
+    r = _ask("pictures", path)
+    return _checked(lambda: [_picture(p) for p in r["pictures"]])
+
+
+def picture_bytes(path: str | Path, picture_id: str) -> bytes:
+    if _mode == "inline":
+        return relay_artifacts.picture_bytes(path, picture_id)
+    r = _ask("picture", path, picture_id)
+    return _checked(lambda: base64.b64decode(r["data"], validate=True))
 
 
 def scan_file(path: str | Path) -> list[dict[str, str]]:

@@ -192,11 +192,11 @@
   <tr><td><a class="mono" href="/p/{{ state.project_id }}{{ base }}&amp;show={{ numbers.show }}&amp;n={{ n.id }}" {% if numbers.picked and numbers.picked.id == n.id %}aria-current="true"{% endif %}>{{ n.text }}</a></td><td class="muted">{{ n.place }}</td><td><span class="pill {{ n_pill[n.status] }}">{{ n_words[n.status] }}</span></td></tr>
   {% endfor %}
 </table>
-{% else %}<p class="muted" style="margin-top:12px">No numbers found in the text.</p>{% endif %}
+{% else %}<p class="muted" style="margin-top:12px">No numbers found.</p>{% endif %}
 {% if numbers.unread or numbers.problems %}
 <div class="wb-why"><strong>Not checked:</strong><ul style="margin:4px 0 0; padding-left:18px">{% for u in numbers.unread %}<li>{{ u }}</li>{% endfor %}{% for u in numbers.problems %}<li>{{ u }}</li>{% endfor %}</ul></div>
 {% endif %}
-<p class="muted" style="margin-top:10px">Matched by value, unit, year and nearby words, not by AI. Small whole numbers with no unit are left out.</p>
+<p class="muted" style="margin-top:10px">Matched by value, unit, year and nearby words, not by AI. Numbers inside pictures are the exception: somebody's AI read those first, so they always need a look. Small whole numbers with no unit are left out.</p>
 {% endmacro %}
 
 {% macro ready_line(x, f, base) %}

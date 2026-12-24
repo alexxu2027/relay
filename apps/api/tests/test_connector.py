@@ -79,7 +79,7 @@ def test_tools_listed(server, world):
     assert set(call(server, world["read_tok"], None)) == {
         "search", "fetch", "save_attached_file",
         "list_projects", "get_project_context", "get_changes_since", "get_file_changes",
-        "get_artifact_excerpt", "publish_finding", "claim_editing", "open_file", "save_file", "mark_places_checked", "agree_with_save", "trace_numbers", "check_ready_to_send",
+        "get_artifact_excerpt", "publish_finding", "claim_editing", "open_file", "save_file", "mark_places_checked", "agree_with_save", "trace_numbers", "check_ready_to_send", "open_picture", "save_picture_numbers",
     }
 
 

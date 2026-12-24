@@ -18,5 +18,5 @@ Supported files: .xlsx and .xlsm (macros ignored and never run), .pptx (titles, 
 
 - Units and years come from the row label, the nearest text to the left of a number, such as "FY2027 base EBITDA ($m)". Models without row labels get fewer matches.
 - Named ranges and references to other workbooks are not followed when checking for unrecalculated formulas.
-- Numbers inside charts, images and embedded objects are not read.
+- Numbers inside pictures and embedded objects are not read. `list_pictures` finds the pictures, and `picture_blocks` takes in what somebody else read from them.
 - Matching is by number and units, not meaning. A "review" result needs a person.

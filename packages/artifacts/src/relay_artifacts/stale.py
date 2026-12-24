@@ -149,6 +149,8 @@ def find_stale_references(
                     reason = f"Same number as the old value of {ch.locator}, but the words around it don't say it's that."
                 if turned and confidence == "definite":
                     confidence, reason = "review", f"{ch.locator} went from {'a minus to a plus' if now_is > 0 else 'a plus to a minus'}, so the words around it may need to change too."
+                if block.read_by:
+                    confidence, reason = "review", f"{reason} Read from a picture by {block.read_by}, so look at the picture."
                 if still_current:
                     others_for_year = [c for c, m in still_current if text_years and (m.years & text_years)]
                     if others_for_year:
@@ -159,6 +161,7 @@ def find_stale_references(
                         reason = (
                             f"Matches the old value of {ch.locator}, but the same number is still "
                             f"current in {names}. No year in the text to tell them apart."
+                            + (f" Read from a picture by {block.read_by}." if block.read_by else "")
                         )
                 key = (block.document, block.locator, mention.start)
                 if key in seen:

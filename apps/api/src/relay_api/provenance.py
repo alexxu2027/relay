@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import logging
 import tempfile
-import threading
-from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -16,37 +14,19 @@ from sqlalchemy.orm import Session
 from relay_artifacts import before, find_stale_references, trace_numbers
 from relay_artifacts.trace import Link
 
-from . import analysis
+from . import analysis, pictures
 from . import services as svc
 from .errors import Forbidden, Invalid, NotFound
 from .models import Artifact, ArtifactVersion, NumberLink, Project, User
 from .reader import batch, extract_document, extract_workbook, unread_parts
+from .recent import Recent
 
 log = logging.getLogger("relay.provenance")
 
 CELL_MAX = 300
 
 
-class _Recent:
-    """Parsed files, kept for a while. A saved version never changes, so an entry can't go stale."""
-
-    def __init__(self, size: int):
-        self.size, self.items, self.lock = size, OrderedDict(), threading.Lock()
-
-    def get(self, key, make):
-        with self.lock:
-            if key in self.items:
-                self.items.move_to_end(key)
-                return self.items[key]
-        value = make()
-        with self.lock:
-            self.items[key] = value
-            while len(self.items) > self.size:
-                self.items.popitem(last=False)
-        return value
-
-
-_docs, _books, _olds, _traces = _Recent(24), _Recent(8), _Recent(24), _Recent(24)
+_docs, _books, _olds, _traces = Recent(24), Recent(8), Recent(24), Recent(24)
 
 
 def is_document(name: str) -> bool:
@@ -97,6 +77,8 @@ def _trace(db: Session, storage, project: Project, art: Artifact) -> dict:
     except Exception as exc:
         log.warning("could not read %s v%s: %s", art.name, ver.version, type(exc).__name__)
         raise Invalid(f"Relay can't read {art.name} v{ver.version}, so its numbers can't be checked.") from exc
+    seen = pictures.status(db, storage, art, ver)
+    blocks = blocks + pictures.blocks(db, art, seen)
     books, sheets, models, problems = {}, {}, [], []
     for sheet in svc.live(db, project):
         if analysis._ext(sheet.name) not in analysis.SHEET_EXT:
@@ -126,10 +108,10 @@ def _trace(db: Session, storage, project: Project, art: Artifact) -> dict:
     return {
         "file": art.name, "artifact_id": str(art.id), "version": ver.version, "models": models,
         "numbers": _traces.get(
-            (ver.id, tuple(sorted((m["name"], m["artifact_id"], m["version"]) for m in models)), tuple(sorted((k, x.model or "", x.cell or "", x.label) for k, x in links.items()))),
+            (ver.id, tuple(sorted(str(r.id) for _, r in seen if r is not None)), tuple(sorted((m["name"], m["artifact_id"], m["version"]) for m in models)), tuple(sorted((k, x.model or "", x.cell or "", x.label) for k, x in links.items()))),
             lambda: trace_numbers(blocks, books, stale(), links),
         ),
-        "unread": unread, "problems": problems,
+        "unread": pictures.not_checked(art.name, seen) + unread, "problems": problems,
     }
 
 
@@ -174,7 +156,7 @@ def describe(db: Session, project: Project, art: Artifact, t, history: bool = Tr
     link = db.scalar(select(NumberLink).where(NumberLink.artifact_id == art.id, NumberLink.key == t.key)) if t.confirmed else None
     return {
         "id": t.id, "text": t.text, "place": analysis._short(t.locator), "locator": t.locator, "snippet": t.snippet, "status": t.status, "reason": t.reason,
-        "suggested": t.suggested, "more_sources": t.more_sources,
+        "suggested": t.suggested, "read_by": t.read_by, "more_sources": t.more_sources,
         "confirmed_by": db.get(User, link.confirmed_by).display_name if link else None,
         "sources": [
             {"model": s.model, "cell": s.cell, "label": s.label, "column": s.header, "value": s.shown, "formula": s.formula, "agrees": s.how != "differs"}

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from . import analysis, provenance
 from . import services as svc
-from .models import Artifact, ArtifactVersion, EditingClaim, LogItem, NumberLink, Project, ProjectMember, User, utcnow
+from .models import Artifact, ArtifactVersion, EditingClaim, LogItem, NumberLink, PictureReading, Project, ProjectMember, User, utcnow
 
 MAX_LISTED = 12
 
@@ -43,8 +43,9 @@ def _fingerprint(db: Session, project: Project, art: Artifact) -> tuple[str, dic
         for a in files if a.id != art.id for v in _versions(db, a) if (v.review or {}).get("agreed")
     ]
     links = [[x.key, str(x.model_id), x.cell] for x in db.scalars(select(NumberLink).where(NumberLink.artifact_id == art.id).order_by(NumberLink.key)).all()]
+    read = sorted(str(r) for r in db.scalars(select(PictureReading.id).where(PictureReading.artifact_id == art.id)).all())
     people = sorted(str(m) for m in db.scalars(select(ProjectMember.user_id).where(ProjectMember.project_id == project.id, ProjectMember.role.in_(("owner", "editor")))).all())
-    parts = [sorted(names.items()), sorted(agreed), links, [[i.number, i.item_revision] for i in _questions(db, project)], people]
+    parts = [sorted(names.items()), sorted(agreed), links, [[i.number, i.item_revision] for i in _questions(db, project)], people] + ([read] if read else [])
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest(), names
 
 
@@ -85,7 +86,7 @@ def check(db: Session, storage, actor: svc.Actor, project: Project, art: Artifac
     stop += [number(t, f", and the model now says {t.suggested}" if t.suggested else ", which is out of date") for t in old[:MAX_LISTED]]
     if len(old) > MAX_LISTED:
         stop.append({"kind": "numbers", "status": "old", "text": f"{len(old) - MAX_LISTED} more old numbers."})
-    behind = {s.model for t in traced["numbers"] if t.status in ("match", "old") for s in t.sources}
+    behind = {s.model for t in traced["numbers"] if t.status in ("match", "old") and not t.read_by for s in t.sources}
     models = [a for a in svc.live(db, project) if a.name in behind]
     for m in models:
         w = _unagreed(db, project, m, actor)
@@ -145,5 +146,5 @@ def last(db: Session, project: Project, art: Artifact) -> dict | None:
         before = kept.get("files") or {}
         changed = [f"{n} is new" if k not in before else f"{before[k]} is now {n}" for k, n in names.items() if before.get(k) != n]
         changed += [f"{n} is gone" for k, n in before.items() if k not in names]
-        changed = changed or ["an agreement, a question, a confirmed number or the team changed"]
+        changed = changed or ["an agreement, a question, a confirmed number, a picture that was read or the team changed"]
     return kept["result"] | {"at": kept["at"], "by": kept["by"], "changed": changed}
