@@ -154,8 +154,9 @@ def save(db: Session, storage, actor: svc.Actor, project_id: Any, artifact_id: A
         "file": art.name, "version": ver.version, "place": p.places, "numbers_saved": n,
         "possible_old_numbers": [{"says": f.matched_text, "should_be": f.suggested, "reason": f.reason} for f in found],
         "pictures_left": len(left),
-        "message": f"Saved {n} {'number' if n == 1 else 'numbers'}. " + (
-            f"{len(found)} may be out of date; tell the user, and that a person should look at the picture." if found else "None of them matches an old number from a model."),
+        "message": (f"Saved {n} {'number' if n == 1 else 'numbers'}. " + (
+            f"{len(found)} may be out of date; tell the user, and that a person should look at the picture." if found else "None of them matches an old number from a model.")
+            if n else "Saved that this picture has no numbers to check. If it's a chart, tell the user a person has to check it."),
     }
     if left:
         out["next_picture"] = left[0].id[:16]

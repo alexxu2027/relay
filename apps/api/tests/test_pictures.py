@@ -101,6 +101,11 @@ def test_reading_a_picture_finds_the_old_number(desk, app):
     assert trace["not_checked"] == ["part of a picture (picture 1): the bars have no numbers"]
 
 
+def test_a_chart_without_printed_numbers_is_not_called_checked(desk):
+    out = ok(desk.read([], unreadable="the bars have no numbers"))
+    assert "a person has to check it" in out["message"] and "None of them" not in out["message"]
+
+
 def test_a_picture_never_makes_a_file_not_ready(desk):
     before = ok(desk.ai("check_ready_to_send", file="W.docx"))
     assert before["ready"] and any("2 pictures (picture 1, picture 2)" in x["text"] for x in before["look"])
