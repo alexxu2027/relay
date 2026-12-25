@@ -95,7 +95,7 @@ def not_checked(name: str, state: list[tuple[Picture, PictureReading | None]]) -
     for p, r in state:
         if r is not None:
             if r.unreadable:
-                out.append(f"part of a picture ({p.places}): {r.unreadable}")
+                out.append(f"{'part of a' if r.numbers else 'a'} picture ({p.places}): {r.unreadable.rstrip('.')}")
         elif why := problem(p):
             out.append(f"a picture ({p.places}): {why}")
         else:
@@ -129,6 +129,20 @@ def _checked(numbers: list[dict]) -> list[dict]:
     return out
 
 
+def _disputed(db: Session, storage, project, art: Artifact, p: Picture, before: PictureReading, row: PictureReading) -> list[dict]:
+    """Old numbers an earlier reading of the same picture had and this one doesn't. One of the two
+    AIs is wrong, so a warning isn't dropped until a second look agrees that the number isn't there."""
+    from . import analysis
+
+    has = {n["text"] for n in row.numbers}
+    gone = [n for n in before.numbers if not n.get("read_by") and n["text"] not in has]
+    if not gone:
+        return []
+    who = f"{reader_name(db, before)} (a later reading didn't have this number)"
+    old = {f.locator for f in analysis.old_numbers(db, project, storage, picture_blocks(art.name, p.locator, before.title, gone, who))}
+    return [n | {"read_by": who} for n in gone if any(b.locator in old and b.text == n["text"] for b in picture_blocks(art.name, p.locator, "", [n], who))]
+
+
 def save(db: Session, storage, actor: svc.Actor, project_id: Any, artifact_id: Any, picture_id: str, title: str, numbers: list[dict], unreadable: str) -> dict:
     """Keep what an AI read and check those numbers right away."""
     from . import analysis
@@ -141,15 +155,20 @@ def save(db: Session, storage, actor: svc.Actor, project_id: Any, artifact_id: A
         project_id=project.id, artifact_id=art.id, picture=p.id, title=_line(title, MAX_LABEL, "The title"), numbers=_checked(numbers),
         unreadable=_line(unreadable, MAX_WORDS, "What couldn't be read"), read_by=actor.user.id, read_via=actor.via, created_at=utcnow(),
     )
+    before = db.scalar(select(PictureReading).where(PictureReading.artifact_id == art.id, PictureReading.picture == p.id))
+    was = blocks(db, art, [(p, before)]) if before else []
+    disputed = _disputed(db, storage, project, art, p, before, row) if before else []
+    row.numbers = row.numbers + disputed
     db.execute(delete(PictureReading).where(PictureReading.artifact_id == art.id, PictureReading.picture == p.id))
     db.add(row)
     db.flush()
-    n = len(row.numbers)
+    n = len(row.numbers) - len(disputed)
     svc._bump(db, project, actor, "picture.read", "artifact", art.id,
               svc._clip(f"{reader_name(db, row)} read {n} {'number' if n == 1 else 'numbers'} from a picture in {art.name} ({p.places})", 480))
-    found = analysis.check_picture(db, storage, actor, project, art, ver, p, blocks(db, art, [(p, row)]))
-    left = unread(status(db, storage, art, ver))
-    left = [x for x in left if not problem(x)]
+    found = analysis.check_picture(db, storage, actor, project, art, ver, p, blocks(db, art, [(p, row)]), was)
+    todo = unread(status(db, storage, art, ver))
+    left = [x for x in todo if not problem(x)]
+    closed = [x for x in todo if problem(x)]
     out = {
         "file": art.name, "version": ver.version, "place": p.places, "numbers_saved": n,
         "possible_old_numbers": [{"says": f.matched_text, "should_be": f.suggested, "reason": f.reason} for f in found],
@@ -158,6 +177,13 @@ def save(db: Session, storage, actor: svc.Actor, project_id: Any, artifact_id: A
             f"{len(found)} may be out of date; tell the user, and that a person should look at the picture." if found else "None of them matches an old number from a model.")
             if n else "Saved that this picture has no numbers to check. If it's a chart, tell the user a person has to check it."),
     }
+    if disputed:
+        gone = ", ".join(d["text"] for d in disputed)
+        out["earlier_reading_differs"] = [{"text": d["text"], "label": d["label"], "period": d["period"]} for d in disputed]
+        out["message"] += (f" An earlier reading of this picture also had {gone}, which looks out of date and isn't in yours. Look at the picture again and "
+                           "save once more: with that number if it's printed there, without it if it isn't. Until then it stays on the list. Tell the user the two readings differ.")
+    if closed:
+        out["message"] += f" Nobody's AI can be shown the {'picture' if len(closed) == 1 else 'pictures'} at {', '.join(x.places for x in closed)}, so a person has to check {'it' if len(closed) == 1 else 'them'}."
     if left:
         out["next_picture"] = left[0].id[:16]
     return out

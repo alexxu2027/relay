@@ -17,6 +17,7 @@ import re
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
@@ -101,16 +102,17 @@ def _n(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
-def _stale_summary(stale: list) -> str:
+def _stale_summary(stale: list, unread: int = 0) -> str:
     """Count definite and to-check places separately, matching how the open item lists them."""
     definite = sum(1 for s in stale if s.confidence == "definite")
     review = len(stale) - definite
+    not_read = f"{_n(unread, 'picture')} in documents hadn't been read" if unread else ""
     if not stale:
-        return "no document still quotes the old numbers"
+        return f"no old numbers found in documents so far, but {not_read}" if unread else "no document still quotes the old numbers"
     out = f"{_n(definite, 'place')} in documents to update" if definite else ""
     if review:
         out += (", " if out else "") + f"{review} to check"
-    return out
+    return out + (f"; {not_read}" if unread else "")
 
 
 def _open_item(db: Session, project: Project, actor: svc.Actor, text: str, reason: str, source: dict) -> LogItem:
@@ -186,11 +188,19 @@ def _listed_places(db: Session, project: Project, sheet_id: str) -> set[str]:
     return out
 
 
-def _tick_fixed(db: Session, project: Project, actor: svc.Actor, art: Artifact, ver: ArtifactVersion, blocks: list, unread: list, only_pictures: bool = False) -> None:
+def _tick_fixed(db: Session, project: Project, actor: svc.Actor, art: Artifact, ver: ArtifactVersion, blocks: list, unread: list, reread: set[str] | None = None) -> None:
     """A new version of a document: tick every open place in it that no longer has the old
     number (the text at that spot changed, or the spot is gone). A place in a picture stays open
-    while the file has pictures nobody has read: the new one may have the same old number."""
+    while the file has pictures nobody has read: the new one may have the same old number.
+    `reread`: a picture was read, nothing was saved; these are its places that a second look took back."""
     text = {b.locator: b.text for b in blocks}
+    why = f"{art.name} v{ver.version} saved" if reread is None else f"A picture in {art.name} was read"
+
+    def settled(locator: str) -> bool:
+        if not plain_place(locator):
+            return reread is None
+        return not unread or locator in (reread or ())
+
     items = db.scalars(select(LogItem).where(LogItem.project_id == project.id, LogItem.kind == "open_item", LogItem.status == "open")).all()
     for it in items:
         if not (it.source or {}).get("check"):
@@ -198,14 +208,14 @@ def _tick_fixed(db: Session, project: Project, actor: svc.Actor, art: Artifact, 
         done = set((it.source or {}).get("done") or [])
         fixed = {
             p["key"] for p in svc.stale_places(db, project, it)
-            if p["key"] not in done and not (unread if plain_place(p.get("locator", "")) else only_pictures) and p.get("document") == art.name and p.get("matched_text") not in text.get(p.get("locator"), "")
+            if p["key"] not in done and settled(p.get("locator", "")) and p.get("document") == art.name and p.get("matched_text") not in text.get(p.get("locator"), "")
         }
         if fixed:
-            svc.auto_tick_places(db, project, actor, it, fixed, f"{art.name} v{ver.version} saved")
+            svc.auto_tick_places(db, project, actor, it, fixed, why)
 
 
-def _current_documents(db: Session, project: Project, storage, tmp: Path, exclude: Any = None) -> list:
-    blocks, names = [], []
+def _current_documents(db: Session, project: Project, storage, tmp: Path, exclude: Any = None) -> tuple[list, list[str], int]:
+    blocks, names, unread = [], [], 0
     for art in svc.live(db, project):
         if _ext(art.name) not in DOC_EXT or art.id == exclude:
             continue
@@ -215,11 +225,13 @@ def _current_documents(db: Session, project: Project, storage, tmp: Path, exclud
         try:
             for b in extract_document(_materialize(storage, ver, art.name, tmp)):
                 blocks.append(type(b)(document=art.name, locator=b.locator, text=b.text))
-            blocks += pictures.blocks(db, art, pictures.status(db, storage, art, ver))
+            state = pictures.status(db, storage, art, ver)
+            blocks += pictures.blocks(db, art, state)
+            unread += len(pictures.unread(state))
             names.append(f"{art.name} v{ver.version}")
         except Exception as exc:  # unreadable document: skip it, note it
             log.warning("could not read %s v%s: %s", art.name, ver.version, type(exc).__name__)
-    return blocks, names
+    return blocks, names, unread
 
 
 def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artifact, ver: ArtifactVersion, did: str = "uploaded") -> None:
@@ -241,10 +253,10 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
             if moves.any:  # what people confirmed about a cell goes with it to its new place
                 for link in db.scalars(select(NumberLink).where(NumberLink.model_id == art.id)).all():
                     link.cell = moves.locator(link.cell) or link.cell
-            blocks, doc_names = _current_documents(db, project, storage, tmp)
+            blocks, doc_names, unread = _current_documents(db, project, storage, tmp)
             stale = find_stale_references(_earlier_values(db, storage, art, ver, new, tmp), new, blocks)
             unrecalc = [c for c in changes if c.kind == "possibly_stale" or "cache_missing" in c.flags]
-            summary = f"v{ver.version} vs v{prev.version}: {_n(len(changes), 'cell change')}; {_stale_summary(stale)}"
+            summary = f"v{ver.version} vs v{prev.version}: {_n(len(changes), 'cell change')}; {_stale_summary(stale, unread)}"
             if unrecalc:
                 summary += f"; {_n(len(unrecalc), 'formula result')} may not be recalculated"
             ver.analysis = {
@@ -278,7 +290,7 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
             stale_all, checked = _against_models(db, project, storage, blocks, tmp)
             found_all = [s for _, _, f in stale_all for s in f]
             ver.analysis = {
-                "summary": (f"Checked against {', '.join(checked)}: {_stale_summary(found_all)}" if checked else None),
+                "summary": (f"Checked against {', '.join(checked)}: {_stale_summary(found_all, len(pictures.unread(state)))}" if checked else None),
                 "checked_against": checked,
                 "stale_references": [asdict(s) for s in found_all],
             }
@@ -305,11 +317,12 @@ def _against_models(db: Session, project: Project, storage, blocks: list, tmp: P
     return stale_all, checked
 
 
-def _list_places(db: Session, project: Project, actor: svc.Actor, art: Artifact, ver: ArtifactVersion, stale_all: list, reason: str) -> None:
-    """Open a checklist per spreadsheet for the places in a document that aren't on one yet."""
+def _list_places(db: Session, project: Project, actor: svc.Actor, art: Artifact, ver: ArtifactVersion, stale_all: list, reason: str, known=None) -> None:
+    """Open a checklist per spreadsheet for the places in a document that aren't on one yet.
+    `known(sheet, place)`: leave out this one too."""
     for sheet, cur, found in stale_all:
         listed = _listed_places(db, project, str(sheet.id))
-        fresh = [f for f in found if svc.stale_key(asdict(f)) not in listed]
+        fresh = [f for f in found if svc.stale_key(asdict(f)) not in listed and not (known and known(sheet, f))]
         if not fresh:
             continue  # every place is already on an open checklist for this spreadsheet
         _open_item(
@@ -319,20 +332,48 @@ def _list_places(db: Session, project: Project, actor: svc.Actor, art: Artifact,
         )
 
 
-def check_picture(db: Session, storage, actor: svc.Actor, project: Project, art: Artifact, ver: ArtifactVersion, picture, blocks: list) -> list:
+def check_picture(db: Session, storage, actor: svc.Actor, project: Project, art: Artifact, ver: ArtifactVersion, picture, blocks: list, was: list) -> list:
     """Somebody's AI has just read a picture: check its numbers. The rest of the document was
-    checked when it was saved, so places people ticked there stay ticked."""
+    checked when it was saved, so places people ticked there stay ticked. `was`: the picture's
+    earlier reading. What that already put on a list isn't listed again, ticked or not."""
     with batch(), tempfile.TemporaryDirectory(prefix="relay-") as d:
         stale_all, _ = _against_models(db, project, storage, blocks, Path(d))
     found = [s for _, _, f in stale_all for s in f]
     state = pictures.status(db, storage, art, ver)
-    _tick_fixed(db, project, actor, art, ver, pictures.blocks(db, art, state), pictures.unread(state), only_pictures=True)
-    was = ver.analysis or {}
-    kept = [r for r in was.get("stale_references") or [] if not in_picture(r.get("locator", ""), picture.locator)]
-    ver.analysis = was | {"stale_references": kept + [asdict(s) for s in found]}
+    texts = {b.text for b in blocks}
+    gone = {b.locator for b in was if b.text not in texts}
+    _tick_fixed(db, project, actor, art, ver, pictures.blocks(db, art, state), pictures.unread(state), reread=gone)
+    before = ver.analysis or {}
+    kept = [r for r in before.get("stale_references") or [] if r.get("locator") not in gone]
+    have = {svc.stale_key(r) for r in kept}
+    summary = before.get("summary")
+    if before.get("checked_against"):
+        everything = {svc.stale_key(r): r for r in [*kept, *(asdict(s) for s in found)]}
+        summary = f"Checked against {', '.join(before['checked_against'])}: {_stale_summary([SimpleNamespace(confidence=r.get('confidence')) for r in everything.values()], len(pictures.unread(state)))}"
+    ver.analysis = before | {"summary": summary, "stale_references": kept + [asdict(s) for s in found if svc.stale_key(asdict(s)) not in have]}
     db.flush()
-    _list_places(db, project, actor, art, ver, stale_all, f"Found automatically when {actor.user.display_name}'s AI read a picture in {art.name} v{ver.version}.")
+    earlier = {b.text for b in was}
+
+    def known(sheet: Artifact, place) -> bool:
+        return place.matched_text in earlier and place.matched_text in _ever_listed(db, project, str(sheet.id), art.name, picture)
+
+    _list_places(db, project, actor, art, ver, stale_all, f"Found automatically when {actor.user.display_name}'s AI read a picture in {art.name} v{ver.version}.", known)
     return found
+
+
+def old_numbers(db: Session, project: Project, storage, blocks: list) -> list:
+    with batch(), tempfile.TemporaryDirectory(prefix="relay-") as d:
+        return [s for _, _, f in _against_models(db, project, storage, blocks, Path(d))[0] for s in f]
+
+
+def _ever_listed(db: Session, project: Project, sheet_id: str, document: str, picture) -> set[str]:
+    """Old numbers from this picture that are, or were, on a checklist for a spreadsheet."""
+    items = db.scalars(select(LogItem).where(LogItem.project_id == project.id, LogItem.kind == "open_item")).all()
+    return {
+        p.get("matched_text") for it in items
+        if (it.source or {}).get("check") and sheet_id in (it.source.get("artifact_id"), it.source.get("model_artifact_id"))
+        for p in svc.stale_places(db, project, it) if p.get("document") == document and in_picture(p.get("locator", ""), picture.locator)
+    }
 
 
 def _ai_text(storage, art: Artifact, ver: ArtifactVersion) -> list[dict]:

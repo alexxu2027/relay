@@ -891,7 +891,7 @@ def check_item_line(db: Session, project: Project, item: LogItem) -> str:
     """An out-of-date checklist as it stands now: only the places nobody has fixed yet."""
     from .analysis import _short
 
-    m = re.match(r"(?:Old|Possible old) numbers from (.+?)(?: still appear|\.|:|$)", item.text or "")
+    m = re.match(r"(?:Old|Possible old) numbers from (.+?)(?: still appear|\.(?=\s|$)|:|$)", item.text or "")
     source = m.group(1) if m else "a spreadsheet"
     done = set((item.source or {}).get("done") or [])
     left = [p for p in stale_places(db, project, item) if p["key"] not in done]

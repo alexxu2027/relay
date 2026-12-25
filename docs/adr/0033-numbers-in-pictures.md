@@ -13,6 +13,8 @@ Date: 2026-12-24. Status: accepted, live test with Claude on the web open.
 - Only printed numbers count. The AI is told never to estimate from bar heights, and to say what it couldn't read; people see that note.
 - After an AI saves a file, the answer lists the pictures nobody has read.
 - A place in a picture stays on the out-of-date list while the file has unread pictures, because a new chart may repeat the old number.
+- If a second reading of the same picture lacks an old number the first one had, one of the AIs is wrong. The number stays on the list and the AI is asked to look again; reading it the same way once more settles it. (Before this, the last reading won and could hide a real old number.)
+- Reading a picture again doesn't bring back places people ticked, in whatever order or words the numbers are listed.
 - Logos and icons (under 1.5% of a slide, or half a square inch in Word) are left out.
 
-**Limits.** Relay can't tell whether an AI read a picture correctly. Pictures over 2 MB, formats AI apps can't show (EMF, TIFF, SVG alone), linked pictures, slide backgrounds and Word headers aren't handed over. Words in a picture can try to steer an AI; labels it reports are checked for that, the picture itself can't be.
+**Limits.** Relay can't tell whether an AI read a picture correctly. Pictures over 2 MB, formats AI apps can't show (EMF, TIFF, SVG alone), linked pictures, slide backgrounds, pictures used to fill a shape, and Word headers aren't handed over; the last three aren't mentioned to people either, nor is anything past the first 200 pictures. A picture that can't be handed over keeps places in pictures on the list until a person ticks them. Words in a picture can try to steer an AI; labels it reports are checked for that, the picture itself can't be.

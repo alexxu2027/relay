@@ -10,6 +10,7 @@ from PIL import Image
 from pptx import Presentation
 from pptx.util import Inches
 
+from relay_artifacts.numbers import find_numbers
 from relay_artifacts import (
     DocBlock, diff_workbooks, extract_workbook, find_stale_references, list_pictures, picture_blocks, picture_bytes, plain_place, trace_numbers, unread_parts,
 )
@@ -100,6 +101,18 @@ def test_old_numbers_in_a_picture_are_never_certain(books):
     # The same words in the text itself are certain, so it's the picture that makes the difference.
     text = [DocBlock("W.docx", "para 1", "12-month target price: $77")]
     assert [r.confidence for r in find_stale_references(diff_workbooks(*books), books[1], text)] == ["definite"]
+
+
+def test_places_dont_depend_on_the_order_an_ai_lists_numbers_in():
+    def places(numbers):
+        return {(b.locator, b.text) for b in picture_blocks("W.docx", "[picture 4]", "", numbers, "Ann's AI")}
+
+    assert places(FOOTBALL) == places(FOOTBALL[::-1]) and places(FOOTBALL[:1]) < places(FOOTBALL)
+
+
+@pytest.mark.parametrize("text, value", [("2,000", 2000), ("$.55", 0.55), (".5%", 0.5)])
+def test_numbers_that_used_to_be_skipped(text, value):
+    assert [m.value for m in find_numbers(f"about {text} here")] == [value] and find_numbers("in 2027") == []
 
 
 def test_tracing_numbers_in_a_picture(books):

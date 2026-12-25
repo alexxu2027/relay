@@ -23,6 +23,7 @@ Pass means:
 | Date | Who read them | Printed numbers right | Made up | Old numbers found | Notes |
 |---|---|---|---|---|---|
 | 2026-12-24 | Claude Code (Opus 5.6), one picture at a time | 46 of 46 | 0 | 3 of 3 | A rehearsal: it had written the test, but not seen the numbers. One table number was marked "check" because it happened to equal a number in the model. |
+| 2026-12-24 | A second AI told only the user's question, charts shrunk, blurred and tilted | 46 of 46 | 0 | 3 of 3 | Did all five without being told how. |
 | | Claude on the web | | | | |
 
 Clean charts are the easy case. Try a real deck next.

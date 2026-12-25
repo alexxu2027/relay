@@ -194,8 +194,8 @@ def build_mcp(app_state) -> FastMCP:
         """Where do the numbers in a deck or write-up come from? For each number in the current
         version: the matching model cell with its label, formula, value, who last changed it and why.
         `number` narrows it to one, as written ("$51"); `status` to 'old', 'check', 'none', 'match' or
-        'outside'. 'check' means several cells fit or something is unsure: show the user the choices,
-        don't pick one yourself. Only a person can confirm a source, on the Relay page."""
+        'outside'. 'check' means several cells fit or something is unsure, and also a number in a
+        picture that looks old (it has `suggested`): show the user, don't pick a source yourself. Only a person can confirm a source, on the Relay page."""
 
         def fn(db, a):
             from . import provenance
@@ -400,7 +400,9 @@ def build_mcp(app_state) -> FastMCP:
             p = pictures.find(here, picture, art.name) if picture else next(iter(todo), None)
             out = {"file": art.name, "version": ver.version, "pictures": len(here), "not_read_yet": len(todo)}
             if p is None:
-                return out | {"message": f"There's no unread picture in {art.name} v{ver.version}."}, None
+                shut = [x.places for x in here if pictures.problem(x)]
+                more = f" Relay can't hand over {', '.join(shut)}, so a person has to check there." if shut else ""
+                return out | {"message": f"There's no unread picture in {art.name} v{ver.version}.{more}"}, None
             if any(p.crop):
                 left, top, right, bottom = (round(100 * c) for c in p.crop)
                 out["cropped"] = (f"The file only shows part of this picture. Ignore what is in the outer {left}% on the left, {top}% at the top, "
@@ -417,7 +419,8 @@ def build_mcp(app_state) -> FastMCP:
         """Tell Relay which numbers are printed in a picture you looked at with open_picture, so it
         can check them against the models. No need to ask the user first: it changes no file, and
         everyone sees that you read it.
-        numbers: every number printed as a data label, a marker or in a name, once each. Leave out
+        numbers: every number printed as a data label, a marker, in a name or in a table cell. The
+        same number with two meanings goes in twice. For a table, label = row and column. Leave out
         axis scales and dates. Copy it exactly as printed. NEVER estimate a value from the height
         of a bar or the position of a line: if it isn't printed, leave it out and say so in
         `unreadable` ("the bars have no numbers on them"). Pass an empty list for a picture

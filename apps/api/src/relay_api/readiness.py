@@ -86,6 +86,11 @@ def check(db: Session, storage, actor: svc.Actor, project: Project, art: Artifac
     stop += [number(t, f", and the model now says {t.suggested}" if t.suggested else ", which is out of date") for t in old[:MAX_LISTED]]
     if len(old) > MAX_LISTED:
         stop.append({"kind": "numbers", "status": "old", "text": f"{len(old) - MAX_LISTED} more old numbers."})
+    pictured = [t for t in by.get("check", []) if t.read_by and t.suggested]
+    by["check"] = [t for t in by.get("check", []) if t not in pictured]
+    look += [number(t, f", and the model now says {t.suggested}. An AI read this in a picture, so look at the picture") for t in pictured[:MAX_LISTED]]
+    if len(pictured) > MAX_LISTED:
+        look.append({"kind": "numbers", "status": "check", "text": f"{len(pictured) - MAX_LISTED} more numbers in pictures that look old."})
     behind = {s.model for t in traced["numbers"] if t.status in ("match", "old") and not t.read_by for s in t.sources}
     models = [a for a in svc.live(db, project) if a.name in behind]
     for m in models:
@@ -130,7 +135,8 @@ def run(db: Session, storage, actor: svc.Actor, project_id: Any, artifact_id: An
     result = check(db, storage, actor, project, art)
     print_, names = _fingerprint(db, project, art)
     art.ready_check = {"at": svc._iso(utcnow()), "by": actor.user.display_name, "fingerprint": print_, "files": names, "result": result}
-    said = "nothing stands in the way" if result["ready"] else f"not ready, {len(result['stop'])} to fix"
+    doubts = any(x["kind"] in ("number", "unread") for x in result["look"])
+    said = ("nothing certain stands in the way, but there are things to look at" if doubts else "nothing stands in the way") if result["ready"] else f"not ready, {len(result['stop'])} to fix"
     svc._bump(db, project, actor, "artifact.ready_checked", "artifact", art.id, svc._clip(f"{actor.user.display_name} checked if {art.name} v{art.current_version} is ready to send: {said}", 480))
     return result
 

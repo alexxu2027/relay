@@ -278,7 +278,25 @@ Alex asked for repeated review and improvement, with commits as needed. The scor
 
 Rehearsed 2026-12-24 with `docs/picture-test.md`: Claude Code drove the connector through a public address and read five pictures without seeing the answers. All 46 printed numbers were right and all 3 planted old ones were found. These were clean, made-up charts.
 
-Not checked yet: Claude on the web doing the same by itself, and real charts (small print, photos of screens).
+A second AI, told nothing about the feature, did it by itself on small, tilted, blurry copies: 46 of 46, and 3 of 3.
+
+**Run-through, 2026-12-24** (three AI testers on a throwaway local copy: pages on desktop and phone, two people with an AI each, and the reader above). Fixed, all in this feature:
+- The last reading of a picture won, so one misread could remove a real warning and call it "fixed". Now it takes a second look (ADR 0033).
+- Reading a picture again brought back ticked places, listed a number twice, or left an empty checklist open.
+- "No document still quotes the old numbers" was said while pictures hadn't been read. "Ready to send?" showed green and didn't name old numbers in pictures.
+- "2,000", "$.55" and ".5%" weren't seen as numbers, in ordinary text either.
+
+Found in the rest of the app, **not fixed, Alex to decide**:
+1. In windows from about 820 to 1110 pixels wide, a clicked file opens far below the session, so the click seems to do nothing.
+2. The session opens at the oldest entry, so a note you post lands out of sight.
+3. "Upload a new version" refuses a file with another name, with a confusing message.
+4. Relay says "look at the picture" but doesn't show it.
+5. A mistyped command ("/decison") throws away what you wrote. A too-large file gives a page of raw code.
+6. Smaller: a broken .xlsx uploads with a green message; "AI not connected yet" stays after an AI has only read pictures; a failed login clears the email.
+
+Not a bug: a minus sign is ignored when matching, on purpose, because decks write a cost of 45 as "($45m)".
+
+Not checked yet: Claude on the web, a real deck, a real phone.
 
 Work on this branch happens in its own folder (`git worktree`), because the live site runs from the main one and restarts by itself.
 

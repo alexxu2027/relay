@@ -149,14 +149,22 @@ def in_picture(locator: str, picture_locator: str) -> bool:
 
 def picture_blocks(document: str, locator: str, title: str, numbers: list[dict], read_by: str) -> list[DocBlock]:
     """What an AI read, laid out like a table: names down the side, their numbers next to them.
-    Two ends of one bar share a row, so the bar's name is only looked at once."""
-    rows: dict[str, list[str]] = {}
+    Two ends of one bar share a row, so the bar's name is only looked at once. Rows and columns
+    are numbered by what they say, not by order: the next AI may list the same numbers differently,
+    and a place people ticked must keep its name. A number can carry its own "read_by"."""
+    rows: dict[str, list[dict]] = {}
     for n in numbers:
-        rows.setdefault(", ".join(x for x in (n.get("label", ""), n.get("period", "")) if x), []).append(n["text"])
+        rows.setdefault(", ".join(x for x in (n.get("label", ""), n.get("period", "")) if x), []).append(n)
     out = [DocBlock(document, f"{locator} r1c1", title, read_by)] if title else []
-    for r, (name, texts) in enumerate(rows.items(), 2):
-        out += [DocBlock(document, f"{locator} r{r}c{c}", t, read_by) for c, t in enumerate([name, *texts], 1) if t]
+    for name, cells in rows.items():
+        r = _numbered(name)
+        out += [DocBlock(document, f"{locator} r{r}c1", name, read_by)] if name else []
+        out += [DocBlock(document, f"{locator} r{r}c{_numbered(n['text'])}", n["text"], n.get("read_by") or read_by) for n in cells]
     return out
+
+
+def _numbered(text: str) -> int:
+    return 2 + int(hashlib.sha256(text.casefold().encode("utf-8", "replace")).hexdigest()[:12], 16)
 
 
 __all__ = ["MAX_BYTES", "Picture", "in_picture", "list_pictures", "picture_blocks", "picture_bytes", "plain_place"]

@@ -26,7 +26,7 @@ _SUFFIX_SCALE = {
 NUMBER_RE = re.compile(
     r"(?<![\w.])"
     r"(?:(?P<cur>\$)\s?\(?|\s?)"  # also "$(45)m"
-    r"(?P<num>\d{1,3}(?:,\d{3})+|\d+)(?:\.(?P<dec>\d+))?"
+    r"(?P<num>\d{1,3}(?:,\d{3})+|\d+|(?=\.\d))(?:\.(?P<dec>\d+))?"  # also "$.55"
     r"(?:\)?\s?(?P<suf>%|percent\b|per\scent\b|pct\b|x\b|turns\b|bn\b|billion\b|mm\b|mn\b|m\b|million\b|b\b|k\b|thousand\b))?",
     re.IGNORECASE,
 )
@@ -68,7 +68,7 @@ def find_numbers(text: str) -> list[Mention]:
             value = num * _SUFFIX_SCALE.get(suf, 1.0)
             kind = "currency" if m.group("cur") else "plain"
         # Skip bare years like 2027 so they are not read as amounts.
-        if kind == "plain" and not suf and 1900 <= num <= 2100 and not m.group("dec"):
+        if kind == "plain" and not suf and 1900 <= num <= 2100 and not m.group("dec") and "," not in raw:
             continue
         out.append(
             Mention(
