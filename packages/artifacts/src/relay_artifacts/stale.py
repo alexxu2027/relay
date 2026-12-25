@@ -80,6 +80,15 @@ def _format(value: float, meaning: CellMeaning) -> str:
     return v
 
 
+def _like(mention, value: float, meaning: CellMeaning) -> str:
+    """The new number with the unit the text uses: "$322m" becomes "$306m", though the model's row
+    only says 306 in a sheet kept in millions."""
+    if meaning.kind == "plain" and mention.has_scale_word and meaning.scale != 1:
+        shown = _format(value, CellMeaning("currency", meaning.scale, meaning.years))
+        return shown if mention.kind == "currency" else shown.replace("$", "", 1)
+    return _format(value, meaning)
+
+
 def _snippet(text: str, start: int, end: int) -> str:
     a, b = max(0, start - SNIPPET), min(len(text), end + SNIPPET)
     return ("..." if a else "") + text[a:b] + ("..." if b < len(text) else "")
@@ -177,7 +186,7 @@ def find_stale_references(
                         label=ch.label,
                         old_value=ch.old_value,
                         new_value=ch.new_value,
-                        suggested=_format(now_is, meaning),
+                        suggested=_like(mention, now_is, meaning),
                         confidence=confidence,
                         reason=reason,
                         start=mention.start,

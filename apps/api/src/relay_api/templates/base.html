@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232F5BD3' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M4 7h10a3 3 0 0 1 0 6H8M8 17h12M17 14l3 3-3 3'/%3E%3C/svg%3E">
 <title>{% block title %}Relay{% endblock %}</title>
 <style>
   :root { --bg:#fff; --fg:#1a1a1a; --muted:#666; --line:#ddd; --accent:#1f4e79; --ok:#2e7d32; --warn:#b26a00; --bad:#b3261e; --soft:#f5f7fa; }
@@ -69,6 +70,35 @@
     }
   };
   window.relayTimes();
+  // When a form is refused, put back what you typed (never passwords).
+  (() => {
+    const pre = "relay-keep:", name = f => pre + f.getAttribute("action") + ["about_file", "about_version"].map(n => f.elements[n] ? ":" + f.elements[n].value : "").join("");
+    const fields = f => [...f.elements].filter(x => x.name && !["hidden", "password", "file", "submit", "checkbox"].includes(x.type));
+    try {
+      if (document.querySelector(".flash.err, .wb-flash.err")) for (const f of document.querySelectorAll("form[data-keep]")) {
+        const was = JSON.parse(sessionStorage.getItem(name(f)) || "null");
+        if (!was) continue;
+        for (const x of fields(f)) if (x.name in was) x.value = was[x.name];
+        const d = f.closest("details"); if (d) d.open = true;
+      }
+      for (const k of Object.keys(sessionStorage)) if (k.startsWith(pre)) sessionStorage.removeItem(k);
+    } catch (e) { /* private mode */ }
+    document.addEventListener("submit", e => {
+      if (!e.target.matches("form[data-keep]")) return;
+      try { sessionStorage.setItem(name(e.target), JSON.stringify(Object.fromEntries(fields(e.target).map(x => [x.name, x.value])))); } catch (err) { /* private mode */ }
+    });
+  })();
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-copy]");
+    if (b) navigator.clipboard.writeText(b.previousElementSibling.textContent.trim()).then(() => { b.textContent = "Copied"; });
+  });
+  // Say a file is too big before sending it, not after.
+  document.addEventListener("change", e => {
+    if (!e.target.matches("input[type=file][data-max-mb]")) return;
+    const f = e.target.files[0], max = +e.target.dataset.maxMb, mb = f ? f.size / 1048576 : 0;
+    e.target.setCustomValidity(mb > max ? `${f.name} is ${mb.toFixed(1)} MB. Relay takes files up to ${max} MB.` : "");
+    e.target.reportValidity();
+  });
 </script>
 {% block scripts %}{% endblock %}
 </body>

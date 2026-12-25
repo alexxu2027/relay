@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hmac
 import secrets
 from datetime import datetime, timezone
@@ -15,12 +16,14 @@ from markupsafe import Markup, escape
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import accounts, guard, lifecycle, provenance, qr, readiness, totp
+from relay_artifacts import in_picture
+
+from . import accounts, guard, lifecycle, pictures, provenance, qr, readiness, totp
 from . import services as svc
 from . import workbench as wb
 from .analysis import _short as analysis_place
 from .api import CSRF_COOKIE, DB, SESSION_COOKIE
-from .errors import AppError, Unauthorized
+from .errors import AppError, Conflict, Invalid, NotFound, Unauthorized
 from .models import ContextReceipt
 
 router = APIRouter(include_in_schema=False)
@@ -418,6 +421,7 @@ def _project_page(request: Request, db: Session, actor: svc.Actor, project_id: s
         "can_write": state["your_role"] in ("owner", "editor") and not state["archived"],
         "is_owner": state["your_role"] == "owner",
         "base_url": request.app.state.settings.base_url,
+        "max_mb": request.app.state.settings.max_upload_bytes // (1024 * 1024),
         "inspector": wb.inspector(db, actor, project_id, q.get("file"), q.get("tab", "changes")),
     }
     if view == "session":
@@ -514,6 +518,7 @@ def upload_file(
     request: Request,
     file: UploadFile = File(...),
     expected_version: int = Form(0),
+    artifact_id: str = Form(""),  # "Upload a new version" of this file, whatever yours is called
     note: str = Form(""),
     csrf: str = Form(""),
     db: Session = DB,
@@ -522,16 +527,32 @@ def upload_file(
 
     def do(actor):
         data = file.file.read(s.max_upload_bytes + 1)
-        r = svc.upload_version(db, request.app.state.storage, actor, project_id, file.filename or "", data, expected_version, None, s.max_upload_bytes, note, s.project_quota_bytes)
+        given = name = file.filename or ""
+        if artifact_id:
+            project, _ = svc._membership(db, actor, project_id, "write")
+            name = svc._artifact(db, project, artifact_id).name
+            kind = Path(name).suffix.lower()
+            if Path(given).suffix.lower() != kind:
+                raise Invalid(f"Nothing was saved: {given} can't be a new version of {name}, which is a {kind or 'different kind of'} file. To add it as its own file, use + Add a file.")
+        try:
+            r = svc.upload_version(db, request.app.state.storage, actor, project_id, name, data, expected_version, None, s.max_upload_bytes, note, s.project_quota_bytes)
+        except Conflict as e:
+            if not artifact_id and expected_version == 0 and (e.details or {}).get("current_version"):
+                raise Conflict(f"Nothing was saved: there's already a {name} here (v{e.details['current_version']}). If yours is a newer copy, pick {name} in the file list and use Upload a new version.") from e
+            raise
         hook = request.app.state.after_upload
-        if hook is not None and r["created"]:
-            hook(db, actor, project_id, r)
+        checked = hook(db, actor, project_id, r) if hook is not None and r["created"] else {}
         if not r["created"]:
             return _back(_return_to(request, project_id), msg=f"{r['name']} is identical to v{r['version']}; nothing new stored.")
         # Show the file just uploaded, in the view the person was on.
         view = dict(parse_qsl(urlparse(_return_to(request, project_id)).query)).get("view")
         shown = urlencode(({"view": view} if view else {}) | {"file": r["artifact_id"]})
-        return _back(f"/p/{project_id}?{shown}", msg=f"Uploaded {r['name']} v{r['version']}.")
+        said = f"Uploaded {r['name']} v{r['version']}."
+        if name.lower() != given.lower():
+            said = f"Uploaded {given} as {r['name']} v{r['version']}."
+        if checked.get("analysis_status") == "failed":
+            return _back(f"/p/{project_id}?{shown}", msg=said + " But Relay couldn't read what's in it, so its numbers aren't checked. Does it open on your computer?")
+        return _back(f"/p/{project_id}?{shown}", msg=said)
 
     return _post(request, db, project_id, csrf, do, "")
 
@@ -550,6 +571,20 @@ def download(project_id: str, artifact_id: str, request: Request, version: int |
         media_type="application/octet-stream",
         headers={"Content-Disposition": svc.content_disposition(f"v{ver.version}_{art.name}")},
     )
+
+
+@router.get("/p/{project_id}/files/{artifact_id}/picture")
+def picture(project_id: str, artifact_id: str, request: Request, at: str = "", db: Session = DB):
+    """A picture in the current version of a document, for the person who has to look at it."""
+    actor = _actor(request, db)
+    if actor is None:
+        return RedirectResponse("/login", status_code=303)
+    storage = request.app.state.storage
+    art, ver = svc.get_version(db, actor, project_id, artifact_id, None)
+    p = next((p for p in pictures.in_version(storage, art, ver) if p.locator == at or in_picture(at, p.locator)), None)
+    if p is None:
+        raise NotFound("That picture isn't in the current version.")
+    return Response(pictures.data(storage, art, ver, p), media_type=p.kind, headers={"Cache-Control": "private, max-age=60", "Content-Security-Policy": "default-src 'none'; sandbox"})
 
 
 @router.post("/p/{project_id}/log")
@@ -586,7 +621,9 @@ def post_to_session(
     cmd, _, rest = raw.partition(" ")
     kind = COMMANDS.get(cmd.lower())
     if kind is None and raw.startswith("/"):
-        return _post(request, db, project_id, csrf, lambda a: _back(_return_to(request, project_id), err="Unknown command. Try /decision, /question or /finding, or just write a note."), "")
+        close = difflib.get_close_matches(cmd.lower(), COMMANDS, 1)
+        unknown = f"Unknown command {cmd[:30]}. " + (f"Did you mean {close[0]}?" if close else "Try /decision, /question or /finding, or just write a note.")
+        return _post(request, db, project_id, csrf, lambda a: _back(_return_to(request, project_id), err=unknown), "")
     body = rest.strip() if kind else raw
     done = {"decision": "Decision proposed. It waits for someone to agree.", "open_item": "Question added.", "finding": "Finding drafted for review."}.get(kind, "Note posted.")
     return _post(request, db, project_id, csrf, lambda a: svc.add_log_item(db, a, project_id, kind or "note", body), done)

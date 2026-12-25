@@ -1255,7 +1255,7 @@ def _change_lines(db: Session, project: Project, f: dict) -> list[str]:
     for c in changes[:MAX_BRIEF_CHANGES]:
         label = f" {c['label']}" if c.get("label") else ""
         note = " (formula result not recalculated; don't trust it)" if c.get("kind") == "possibly_stale" or "cache_missing" in (c.get("flags") or []) else ""
-        out.append(f"{c['locator']}{label}: {fmt(c.get('old_value'))} to {fmt(c.get('new_value'))}{note}")
+        out.append(f"{c['locator']}{label}: {fmt(c.get('old_value'), c.get('shown_as', ''))} to {fmt(c.get('new_value'), c.get('shown_as', ''))}{note}")
     if len(changes) > MAX_BRIEF_CHANGES:
         out.append(f"and {len(changes) - MAX_BRIEF_CHANGES} more (get_file_changes lists all)")
     return [out[0] + " " + "; ".join(out[1:])] if len(out) <= 3 else [out[0]] + out[1:]

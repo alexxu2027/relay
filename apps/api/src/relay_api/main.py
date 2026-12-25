@@ -70,9 +70,10 @@ class BodyLimit:
             return await self.app(scope, receive, send)
         length = dict(scope["headers"]).get(b"content-length", b"")
         if length.isdigit() and int(length) > self.limit:
-            rid = uuid.uuid4().hex[:16]
-            body = {"code": "too_large", "message": "This request is larger than Relay accepts.", "request_id": rid, "details": {}}
-            return await JSONResponse(body, status_code=413)(scope, receive, send)
+            request = Request(scope)
+            mb = (self.limit - 1024 * 1024) // (1024 * 1024)
+            text = f"That's too big: Relay takes files up to {mb} MB. Nothing was saved. Go back and pick a smaller one." if _is_browser(request) else "This request is larger than Relay accepts."
+            return await _envelope(413, "too_large", text, request)(scope, receive, send)
         seen = 0
 
         async def limited():

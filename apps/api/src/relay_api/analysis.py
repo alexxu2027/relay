@@ -115,6 +115,11 @@ def _stale_summary(stale: list, unread: int = 0) -> str:
     return out + (f"; {not_read}" if unread else "")
 
 
+def _shown_as(change, new, old) -> dict:
+    cell = new.cells.get(change.locator) or old.cells.get(change.locator)
+    return {"shown_as": cell.shown_as} if cell is not None and cell.shown_as else {}
+
+
 def _open_item(db: Session, project: Project, actor: svc.Actor, text: str, reason: str, source: dict) -> LogItem:
     number = (db.scalar(select(LogItem.number).where(LogItem.project_id == project.id).order_by(LogItem.number.desc()).limit(1)) or 0) + 1
     sys_actor = svc.Actor(user=actor.user, via="system", token=actor.token)
@@ -244,6 +249,7 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
         if ext in SHEET_EXT:
             prev = _version(db, art, ver.version - 1)
             if prev is None:
+                extract_workbook(_materialize(storage, ver, art.name, tmp))  # say so now if it can't be read
                 ver.analysis_status, ver.analysis = "done", {"summary": "First version; nothing to compare yet."}
                 return
             old = extract_workbook(_materialize(storage, prev, art.name, tmp))
@@ -263,7 +269,7 @@ def analyze(db: Session, storage, actor: svc.Actor, project: Project, art: Artif
                 "summary": summary,
                 "compared_to_version": prev.version,
                 "documents_checked": doc_names,
-                "changes": [asdict(c) for c in changes[:MAX_STORED_CHANGES]],
+                "changes": [asdict(c) | _shown_as(c, new, old) for c in changes[:MAX_STORED_CHANGES]],
                 "changes_truncated": len(changes) > MAX_STORED_CHANGES,
                 "moved": moves.runs(),  # so a cell's history can be followed past an inserted row
                 "stale_references": [asdict(s) for s in stale],
@@ -317,19 +323,41 @@ def _against_models(db: Session, project: Project, storage, blocks: list, tmp: P
     return stale_all, checked
 
 
-def _list_places(db: Session, project: Project, actor: svc.Actor, art: Artifact, ver: ArtifactVersion, stale_all: list, reason: str, known=None) -> None:
+def _list_places(db: Session, project: Project, actor: svc.Actor, art: Artifact, ver: ArtifactVersion, stale_all: list, reason: str, known=None, join: bool = False) -> None:
     """Open a checklist per spreadsheet for the places in a document that aren't on one yet.
-    `known(sheet, place)`: leave out this one too."""
+    `known(sheet, place)`: leave out this one too. `join`: add to this version's open checklist, if
+    it has one, so five pictures don't make five lists."""
     for sheet, cur, found in stale_all:
         listed = _listed_places(db, project, str(sheet.id))
         fresh = [f for f in found if svc.stale_key(asdict(f)) not in listed and not (known and known(sheet, f))]
         if not fresh:
             continue  # every place is already on an open checklist for this spreadsheet
+        if join and _add_places(db, project, actor, art, ver, sheet, cur, fresh):
+            continue
         _open_item(
             db, project, actor, _describe(fresh, f"{sheet.name} v{cur.version}"), reason,
             {"artifact_id": str(art.id), "version": ver.version, "check": "stale_references", "model_artifact_id": str(sheet.id),
              "keys": sorted({svc.stale_key(asdict(f)) for f in fresh})},
         )
+
+
+def _add_places(db: Session, project: Project, actor: svc.Actor, art: Artifact, ver: ArtifactVersion, sheet: Artifact, cur: ArtifactVersion, fresh: list) -> bool:
+    for it in _model_checks(db, project, str(sheet.id)):
+        src = it.source or {}
+        if (src.get("artifact_id"), src.get("version")) != (str(art.id), ver.version) or src.get("keys") is None:
+            continue
+        keys = {svc.stale_key(asdict(f)) for f in fresh}
+        it.source = src | {"keys": sorted({*src["keys"], *keys})}
+        it.text = _describe([SimpleNamespace(**r) for r in svc.stale_places(db, project, it)], f"{sheet.name} v{cur.version}")[:5000]
+        it.item_revision += 1
+        it.updated_at = svc.utcnow()
+        n = len(keys)
+        it.project_revision = svc._bump(db, project, svc.Actor(user=actor.user, via="system", token=actor.token), "open_item.checked", "log_item", it.id,
+                                        f"{_n(n, 'more place')} to check on #{it.number}")
+        db.add(LogItemHistory(project_id=project.id, item_id=it.id, item_revision=it.item_revision, status=it.status, text=it.text, changed_by=actor.user.id, note=f"added {n}"))
+        db.flush()
+        return True
+    return False
 
 
 def check_picture(db: Session, storage, actor: svc.Actor, project: Project, art: Artifact, ver: ArtifactVersion, picture, blocks: list, was: list) -> list:
@@ -357,7 +385,7 @@ def check_picture(db: Session, storage, actor: svc.Actor, project: Project, art:
     def known(sheet: Artifact, place) -> bool:
         return place.matched_text in earlier and place.matched_text in _ever_listed(db, project, str(sheet.id), art.name, picture)
 
-    _list_places(db, project, actor, art, ver, stale_all, f"Found automatically when {actor.user.display_name}'s AI read a picture in {art.name} v{ver.version}.", known)
+    _list_places(db, project, actor, art, ver, stale_all, f"Found automatically when {actor.user.display_name}'s AI read a picture in {art.name} v{ver.version}.", known, join=True)
     return found
 
 

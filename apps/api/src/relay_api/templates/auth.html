@@ -15,7 +15,7 @@
   <p>This Relay doesn't send email. Ask the person who runs it for a reset link.</p>
   <p><a href="/login">Back to log in</a></p>
   {% else %}
-  <form method="post" action="/{{ {'code': 'login/code', 'confirm': 'confirm-email'}.get(mode, mode) }}">
+  <form method="post" data-keep action="/{{ {'code': 'login/code', 'confirm': 'confirm-email'}.get(mode, mode) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="next" value="{{ next }}">
     {% if mode in ("reset", "confirm") %}<input type="hidden" name="t" value="{{ t }}">{% endif %}

@@ -8,7 +8,7 @@
 
 {% if new_invite %}
 <div class="card"><strong>Workspace invite link (single use, expires in {{ invite_hours }} hours):</strong>
-  <div class="secret"><code>{{ new_invite }}</code></div></div>
+  <div class="secret"><code>{{ new_invite }}</code></div><button type="button" data-copy style="margin-top:8px">Copy link</button></div>
 {% endif %}
 
 <h2>Projects</h2>

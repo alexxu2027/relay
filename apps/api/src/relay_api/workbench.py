@@ -23,8 +23,10 @@ CAUGHT_UP_GAP = timedelta(minutes=20)
 MAX_CHANGES_SHOWN = 6
 
 
-def fmt(value: Any) -> str:
+def fmt(value: Any, shown_as: str = "") -> str:
     """A cell value as people would write it."""
+    if shown_as == "percent" and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return fmt(round(value * 100, 6)) + "%"  # Excel keeps 12% as 0.12
     if value is None:
         return "(empty)"
     if isinstance(value, bool):
@@ -69,8 +71,8 @@ def _changes(ver: ArtifactVersion) -> list[dict]:
         out.append({
             "cell": c.get("locator"),
             "label": c.get("label") or "",
-            "before": fmt(c.get("old_value")),
-            "after": fmt(c.get("new_value")),
+            "before": fmt(c.get("old_value"), c.get("shown_as", "")),
+            "after": fmt(c.get("new_value"), c.get("shown_as", "")),
             "kind": c.get("kind"),
         })
     return out
@@ -117,6 +119,11 @@ def navigation(db, actor: svc.Actor, project_id: Any) -> dict:
             .order_by(ContextReceipt.at)
         ).all()
     )
+    # An AI that saved something or read a picture is connected too, even if it never asked for the brief.
+    for uid, at in db.execute(
+        select(Event.actor_id, func.max(Event.at)).where(Event.project_id == project.id, Event.via == "connector").group_by(Event.actor_id)
+    ).all():
+        last_ai[uid] = max(at, last_ai.get(uid, at))
     state = svc.get_state(db, actor, project.id)
     editing = {f["editing"]["by"]: f["name"] for f in files if f["editing"]}
     people = []

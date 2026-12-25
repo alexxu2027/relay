@@ -286,13 +286,16 @@ A second AI, told nothing about the feature, did it by itself on small, tilted, 
 - "No document still quotes the old numbers" was said while pictures hadn't been read. "Ready to send?" showed green and didn't name old numbers in pictures.
 - "2,000", "$.55" and ".5%" weren't seen as numbers, in ordinary text either.
 
-Found in the rest of the app, **not fixed, Alex to decide**:
-1. In windows from about 820 to 1110 pixels wide, a clicked file opens far below the session, so the click seems to do nothing.
-2. The session opens at the oldest entry, so a note you post lands out of sight.
-3. "Upload a new version" refuses a file with another name, with a confusing message.
-4. Relay says "look at the picture" but doesn't show it.
-5. A mistyped command ("/decison") throws away what you wrote. A too-large file gives a page of raw code.
-6. Smaller: a broken .xlsx uploads with a green message; "AI not connected yet" stays after an AI has only read pictures; a failed login clears the email.
+**Then the rest of the app (Alex: "fix those things and work on any other improvements"). Done**, `tests/test_page_fixes.py`, and acted out in Chrome at 1440, 1000 and 390 pixels wide:
+- Each pane scrolls by itself. Between 681 and 1120 pixels the file list stays and a bar switches between session and file (before, the file opened far below).
+- The session opens at the newest entry, follows new ones, and keeps your place when you come back from a file or a form.
+- "Upload a new version" takes a file with any name, if it's the same kind. Adding a file that already exists says what to do instead.
+- The page shows the picture a number was read from.
+- A refused form keeps what you typed (not passwords); a mistyped command gets a suggestion.
+- A file that's too big is caught before it's sent, and gets a normal page if it isn't.
+- Smaller: a file Relay can't read says so at once; an AI that only read a picture counts as active; percentages show as 9.3%, not 0.09; new numbers carry the document's unit ($306m); copy buttons; one checklist for all pictures in a version.
+
+Left alone: reloading the page that shows a new access token can make a second token (browsers ask first).
 
 Not a bug: a minus sign is ignored when matching, on purpose, because decks write a cost of 45 as "($45m)".
 

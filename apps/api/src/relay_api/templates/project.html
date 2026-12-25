@@ -42,7 +42,9 @@
   .wb .card { border:1px solid var(--wb-line); border-radius:8px; background:var(--wb-panel); padding:12px 14px; margin-top:6px; }
 
   .wb-top { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:10px 18px; background:var(--wb-panel); border-bottom:1px solid var(--wb-line); }
-  .wb-switch { display:none; }
+  .wb-switch { display:none; background:var(--wb-panel); border-bottom:1px solid var(--wb-line); }
+  .wb-switch button { min-width:0; min-height:44px; padding:0 16px; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--wb-muted); font:inherit; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .wb-switch button[aria-pressed=true] { color:var(--wb-ink); border-bottom-color:var(--wb-accent); font-weight:500; }
   .wb-cols { display:flex; flex-wrap:wrap; flex:1 1 auto; }
   .wb-nav { flex:1 1 220px; max-width:264px; background:var(--wb-panel); border-right:1px solid var(--wb-line); padding:16px 12px; display:flex; flex-direction:column; gap:20px; }
   .wb-nav .wb-row { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:6px; color:var(--wb-ink); font-size:13px; }
@@ -53,7 +55,9 @@
   .wb-head { padding:14px 28px; border-bottom:1px solid var(--wb-line); background:var(--wb-panel); display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
   .wb-head h1 { font-size:17px; font-weight:600; }
   .wb-body-in { flex:1 1 auto; padding:6px 28px 24px; width:100%; max-width:880px; }
-  .wb-flash { margin:12px 28px 0; padding:8px 12px; border-radius:8px; background:var(--wb-green-soft); color:var(--wb-green-ink); font-size:13px; max-width:824px; }
+  .wb-flash { margin:12px 28px 0; padding:8px 12px; border-radius:8px; background:var(--wb-green-soft); color:var(--wb-green-ink); font-size:13px; max-width:824px; position:sticky; top:12px; z-index:4; box-shadow:0 2px 10px rgba(0,0,0,.12); display:flex; gap:10px; align-items:flex-start; }
+  .wb-flash span { flex:1; } .wb-flash button { flex:none; border:0; background:none; color:inherit; font-size:18px; line-height:1; padding:0 4px; min-height:0; cursor:pointer; }
+  .wb-shot { display:block; max-width:100%; height:auto; margin-top:8px; border:1px solid var(--wb-line); border-radius:6px; background:#fff; }
   .wb-flash.err { background:var(--wb-amber-soft); color:var(--wb-amber-ink); }
   .wb-day { display:flex; align-items:center; gap:10px; margin:16px 0 2px; color:var(--wb-muted); font-size:12px; }
   .wb-day::after { content:""; flex:1; height:1px; background:var(--wb-line); }
@@ -62,7 +66,7 @@
   .wb-ev p { margin:4px 0 0; }
   .wb-line { display:flex; gap:12px; align-items:center; padding:5px 0 5px 40px; color:var(--wb-muted); font-size:13px; }
   .wb-compose { padding:14px 28px 18px; border-top:1px solid var(--wb-line); background:var(--wb-panel); position:sticky; bottom:0; }
-  .wb-insp { flex:1 1 320px; max-width:420px; background:var(--wb-panel); border-left:1px solid var(--wb-line); padding:0 20px 24px; }
+  .wb-insp { flex:1 0 350px; max-width:420px; background:var(--wb-panel); border-left:1px solid var(--wb-line); padding:0 20px 24px; }
   .wb-tabs { display:flex; gap:14px; overflow-x:auto; white-space:nowrap; border-bottom:1px solid var(--wb-line); margin-top:12px; }
   .wb-tabs a { padding:9px 2px; color:var(--wb-muted); border-bottom:2px solid transparent; font-size:13px; }
   .wb-tabs a.on { color:var(--wb-ink); border-bottom-color:var(--wb-accent); font-weight:500; }
@@ -78,6 +82,25 @@
   .wb .secret { word-break:break-all; background:var(--wb-soft); padding:8px; border-radius:6px; border:1px dashed var(--wb-amber-ink); }
   .wb .setup-card { border:1px solid var(--wb-line); border-radius:10px; background:var(--wb-panel); padding:16px 18px; margin-top:14px; }
   .wb .setup-card h2 { font-size:15px; font-weight:600; margin-bottom:6px; }
+  /* On a computer each pane scrolls by itself, so the file stays in view next to a long session. */
+  @media (min-width: 681px) {
+    .wb { height:100vh; min-height:0; }
+    .wb-cols { flex:1 1 0; min-height:0; flex-wrap:nowrap; }
+    .wb-nav, .wb-center, .wb-insp { overflow-y:auto; }
+    .wb-body-in { flex:1 0 auto; }
+  }
+  /* Too narrow for three panes: the file list stays, and a bar switches between session and file. */
+  @media (min-width: 681px) and (max-width: 1120px) {
+    .wb-switch { display:flex; padding-left:220px; }
+    .wb-switch button[data-show=files] { display:none; }
+    .wb-cols { display:grid; grid-template-columns:220px minmax(0, 1fr); grid-template-rows:auto minmax(0, 1fr); }
+    .wb-nav { grid-row:1 / 3; }
+    .wb-insp { max-width:none; border:0; grid-column:2; grid-row:2; }
+    .wb:not([data-pane=file]) .wb-insp { display:none; }
+    .wb:not([data-pane=file]) .wb-center { grid-row:1 / 3; }
+    .wb[data-pane=file] .wb-center { background:var(--wb-panel); overflow:visible; }
+    .wb[data-pane=file] .wb-center > :not(.wb-flash) { display:none; }
+  }
   @media (max-width: 680px) {
     .wb-nav, .wb-insp { max-width:none; border:0; }
     .wb-body-in, .wb-head, .wb-compose { padding-left:16px; padding-right:16px; }
@@ -87,9 +110,9 @@
     .wb-top { flex-wrap:nowrap; gap:10px; padding:8px 12px; }
     .wb-top .wide { display:none !important; }
     .wb-top .name { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .wb-switch { display:flex; position:sticky; top:0; z-index:5; background:var(--wb-panel); border-bottom:1px solid var(--wb-line); }
-    .wb-switch button { flex:1 1 0; min-width:0; min-height:44px; padding:0 8px; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--wb-muted); font:inherit; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .wb-switch button[aria-pressed=true] { color:var(--wb-ink); border-bottom-color:var(--wb-accent); font-weight:500; }
+    .wb-switch { display:flex; position:sticky; top:0; z-index:5; }
+    .wb-switch button { flex:1 1 0; padding:0 8px; }
+    .wb-flash { top:52px; }
     .wb-cols { flex-direction:column; flex-wrap:nowrap; }
     .wb-nav, .wb-insp { flex:1 0 auto; }
     .wb[data-pane=files] .wb-insp, .wb[data-pane=files] .wb-center > :not(.wb-flash) { display:none; }
@@ -124,6 +147,12 @@
 {% endif %}
 {% endmacro %}
 
+{% macro shot(locator, artifact_id) %}
+{% if "[picture " in locator and artifact_id %}<details style="margin-top:6px"><summary>Show the picture</summary>
+  {% set src = "/p/" ~ state.project_id ~ "/files/" ~ artifact_id ~ "/picture?at=" ~ (locator | urlencode) %}
+  <a href="{{ src }}" target="_blank" title="Open full size"><img class="wb-shot" loading="lazy" src="{{ src }}" alt="The picture this number was read from. Opens full size."></a></details>{% endif %}
+{% endmacro %}
+
 {% macro place_row(p) %}
 <div class="wb-chk {% if p.done %}done{% endif %}">
   {% if can_write %}
@@ -134,7 +163,8 @@
   </form>
   {% endif %}
   <span class="what">{{ p.document }} {{ p.place }} says <span class="mono">{{ p.matched_text }}</span>
-    <br><span class="muted">{% if p.confidence == "definite" %}should be {{ p.suggested }}{% elif "Read from a picture" in (p.reason or "") %}an AI read this in the picture and the model now says {{ p.suggested }}, so look at the picture{% else %}check this one: it may be a different year or case{% endif %}</span></span>
+    <br><span class="muted">{% if p.confidence == "definite" %}should be {{ p.suggested }}{% elif "Read from a picture" in (p.reason or "") %}an AI read this in the picture and the model now says {{ p.suggested }}, so look at the picture{% else %}check this one: it may be a different year or case{% endif %}</span>
+    {{ shot(p.locator, (nav.files | selectattr("name", "equalto", p.document) | map(attribute="artifact_id") | first)) }}</span>
 </div>
 {% endmacro %}
 
@@ -148,6 +178,7 @@
   <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap"><strong class="mono" style="font-size:15px">{{ p.text }}</strong><span class="pill {{ n_pill[p.status] }}">{{ n_words[p.status] }}</span>
     <span class="muted">{{ p.place }}</span><span style="flex:1"></span><a href="/p/{{ state.project_id }}{{ base }}">Close</a></div>
   <p style="margin:8px 0 0; font-size:13px">"{{ p.snippet }}"</p>
+  {{ shot(p.locator, f.artifact_id) }}
   <p class="muted" style="margin:6px 0 0">{{ p.reason }}{% if p.suggested and p.status == "old" %} The model now says {{ p.suggested }}.{% endif %}{% if p.confirmed_by %} Confirmed by {{ p.confirmed_by }}.{% endif %}</p>
   {% for s in p.sources %}
   <div style="border-top:1px solid var(--wb-line); margin-top:10px; padding-top:10px; font-size:13px">
@@ -220,7 +251,7 @@
 {% endmacro %}
 
 {% block layout %}
-<div class="wb" data-pane="{{ 'file' if request.query_params.get('file') else 'main' }}">
+<div class="wb" data-pane="{{ 'file' if request.query_params.get('file') else 'main' }}" data-view="{{ view }}">
   <header class="wb-top">
     <a href="/" style="display:flex; align-items:center; gap:8px; color:var(--wb-ink); font-weight:600; font-size:15px">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--wb-accent)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10a3 3 0 0 1 0 6H8"/><path d="M8 17h12"/><path d="M17 14l3 3-3 3"/></svg>Relay</a>
@@ -234,7 +265,7 @@
       {% for m in nav.people if m.editing %}<span class="muted" style="margin-left:6px">{{ m.name }} is editing {{ m.editing }}</span>{% endfor %}
     </span>
     <a class="muted wide" href="/account" title="Your account">{{ user.display_name }}</a>
-    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Log out</button></form>
+    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit" style="white-space:nowrap">Log out</button></form>
   </header>
   <div class="wb-switch" role="group" aria-label="Show">
     <button type="button" data-show="files">Files and people</button>
@@ -250,7 +281,7 @@
     let p = wb.dataset.pane;
     try { if (new URL(document.referrer).pathname.startsWith("/p/{{ state.project_id }}")) p = sessionStorage.getItem(key) || p; } catch (e) { /* came from elsewhere */ }
     show(buttons.some(b => b.dataset.show === p) ? p : "main");
-    for (const b of buttons) b.addEventListener("click", () => { show(b.dataset.show); keep(b.dataset.show); scrollTo(0, 0); });
+    for (const b of buttons) b.addEventListener("click", () => { show(b.dataset.show); keep(b.dataset.show); scrollTo(0, 0); if (b.dataset.show === "main" && window.relayToEnd) window.relayToEnd(); });
     document.addEventListener("click", e => {
       const a = e.target.closest(".wb a[href]");
       if (!a || a.pathname !== "/p/{{ state.project_id }}") return;
@@ -287,7 +318,7 @@
           <summary>+ Add a file</summary>
           <form method="post" action="/p/{{ state.project_id }}/files" enctype="multipart/form-data" class="stack" style="margin-top:8px">
             <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="0">
-            <label class="muted">File<br><input type="file" name="file" required></label>
+            <label class="muted">File<br><input type="file" name="file" required data-max-mb="{{ max_mb }}"></label>
             <label class="muted">What is it? (optional)<br><input type="text" name="note" maxlength="500"></label>
             <button class="btn pri" type="submit">Upload</button>
           </form>
@@ -299,14 +330,14 @@
         <p class="sec">People and their AIs</p>
         {% for m in nav.people %}
         <div class="wb-row"><span class="av person">{{ m.initials }}</span><span style="flex:1">{{ m.name }}{% if m.user_id == user.id|string %} (you){% endif %}</span><span class="muted">{{ m.role }}</span></div>
-        <div class="sub">{% if m.editing %}Editing {{ m.editing }}. {% endif %}{% if m.ai_read_at %}AI last read {{ m.ai_read_at | clock }}{% else %}AI not connected yet{% endif %}</div>
+        <div class="sub">{% if m.editing %}Editing {{ m.editing }}. {% endif %}{% if m.ai_read_at %}AI last active {{ m.ai_read_at | clock }}{% else %}AI not connected yet{% endif %}</div>
         {% endfor %}
       </div>
     </nav>
 
     <main class="wb-center">
-      {% if msg %}<div class="wb-flash" role="status">{{ msg }}</div>{% endif %}
-      {% if err %}<div class="wb-flash err" role="alert">{{ err }}</div>{% endif %}
+      {% if msg %}<div class="wb-flash" role="status"><span>{{ msg }}</span><button type="button" data-dismiss aria-label="Hide this message">&times;</button></div>{% endif %}
+      {% if err %}<div class="wb-flash err" role="alert"><span>{{ err }}</span><button type="button" data-dismiss aria-label="Hide this message">&times;</button></div>{% endif %}
 
       {% if view == "session" %}
       <div class="wb-head"><h1>Shared session</h1><span class="muted">Everything people and their AIs did in this project, in order.</span></div>
@@ -314,16 +345,6 @@
         {% set has_files = nav.files | length > 0 %}
         {% set has_team = nav.people | length > 1 %}
         {% set has_ai = nav.people | selectattr("ai_read_at") | list | length > 0 %}
-        {% if can_write and not (has_files and has_team and has_ai) %}
-        <div class="setup-card">
-          <h2>Start here</h2>
-          <ul style="margin:6px 0 0; padding:0; list-style:none; line-height:2">
-            <li>{{ "✓" if has_files else "○" }} Add your files with <strong>+ Add a file</strong> in the Files list.</li>
-            <li>{{ "✓" if has_team else "○" }} Invite your teammate under <a href="/p/{{ state.project_id }}?view=setup">People and setup</a>.</li>
-            <li>{{ "✓" if has_ai else "○" }} Connect your AI there too, so it can read this session whenever you ask it about the project.</li>
-          </ul>
-        </div>
-        {% endif %}
         {% set ns = namespace(day="") %}
         {% for e in timeline.entries %}
           {% if e.day != ns.day %}{% set ns.day = e.day %}<div class="wb-day">{{ e.at_iso | day }}</div>{% endif %}
@@ -359,7 +380,7 @@
                 </form>{% endif %}
                 {% if timeline.can_write %}
                 <details class="wb-discuss"><summary class="btn">Discuss{% if e.discussion %} ({{ e.discussion }}){% endif %}</summary>
-                  <form method="post" action="/p/{{ state.project_id }}/post" style="display:flex; gap:8px; margin-top:8px">
+                  <form method="post" action="/p/{{ state.project_id }}/post" data-keep style="display:flex; gap:8px; margin-top:8px">
                     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="about_file" value="{{ e.artifact_id }}"><input type="hidden" name="about_version" value="{{ e.version }}">
                     <input name="text" required maxlength="5000" placeholder="What do you think of this change?" aria-label="Reply about {{ e.name }} v{{ e.version }}" style="flex:1; min-width:0">
                     <button class="btn" type="submit">Post</button>
@@ -416,9 +437,19 @@
           <div class="wb-line"><span>{% if e.prefix_who %}<strong style="color:var(--wb-ink)">{{ e.who.label }}</strong> {% endif %}{{ e.text }} · {{ e.at_iso | clock }}</span></div>
           {% endif %}
         {% endfor %}
+        {% if can_write and not (has_files and has_team and has_ai) %}
+        <div class="setup-card">
+          <h2>Start here</h2>
+          <ul style="margin:6px 0 0; padding:0; list-style:none; line-height:2">
+            <li>{{ "✓" if has_files else "○" }} Add your files with <strong>+ Add a file</strong> in the Files list.</li>
+            <li>{{ "✓" if has_team else "○" }} Invite your teammate under <a href="/p/{{ state.project_id }}?view=setup">People and setup</a>.</li>
+            <li>{{ "✓" if has_ai else "○" }} Connect your AI there too, so it can read this session whenever you ask it about the project.</li>
+          </ul>
+        </div>
+        {% endif %}
       </div>
       {% if can_write %}
-      <form class="wb-compose" method="post" action="/p/{{ state.project_id }}/post">
+      <form class="wb-compose" data-keep method="post" action="/p/{{ state.project_id }}/post">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label for="wb-note" class="muted" style="display:block; margin-bottom:6px">Leave a note for the team and their AIs. Start with /decision or /question to propose a decision or ask a question.</label>
         <div style="display:flex; gap:8px; max-width:824px">
@@ -478,7 +509,7 @@
         {% if can_write %}
         <details style="margin-top:22px">
           <summary>Record something directly</summary>
-          <form method="post" action="/p/{{ state.project_id }}/log" class="card stack">
+          <form method="post" action="/p/{{ state.project_id }}/log" class="card stack" data-keep>
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <label class="muted">Type<br><select name="kind"><option value="decision">Decision</option><option value="finding">Finding</option><option value="open_item">Open question</option></select></label>
             <label class="muted">What<br><textarea name="text" required maxlength="5000" rows="3"></textarea></label>
@@ -494,17 +525,17 @@
       <div class="wb-head"><h1>People and setup</h1><span class="muted">Invite people, connect your AI, and manage access.</span></div>
       <div class="wb-body-in" id="wb-timeline">
         {% if new_invite %}
-        <div class="setup-card"><h2>Invite link ready</h2><p class="muted">Send this to your teammate. It works once and expires in {{ invite_hours }} hours.</p><div class="secret mono">{{ new_invite }}</div></div>
+        <div class="setup-card"><h2>Invite link ready</h2><p class="muted">Send this to your teammate. It works once and expires in {{ invite_hours }} hours.</p><div class="secret mono">{{ new_invite }}</div><button class="btn" type="button" data-copy style="margin-top:8px">Copy link</button></div>
         {% endif %}
         {% if new_token %}
-        <div class="setup-card"><h2>New access token</h2><p class="muted">Copy it now; it won't be shown again. Use it as <code>Authorization: Bearer &lt;token&gt;</code>.</p><div class="secret mono">{{ new_token }}</div></div>
+        <div class="setup-card"><h2>New access token</h2><p class="muted">Copy it now; it won't be shown again. Use it as <code>Authorization: Bearer &lt;token&gt;</code>.</p><div class="secret mono">{{ new_token }}</div><button class="btn" type="button" data-copy style="margin-top:8px">Copy token</button></div>
         {% endif %}
 
         <div class="setup-card">
           <h2>Connect your AI</h2>
           <p style="margin:0 0 8px">Once connected, your AI reads this project whenever you ask it about the work: what changed, why, and what's out of date.</p>
           <p class="muted" style="margin:0 0 4px">Connector address</p>
-          <div class="secret mono">{{ base_url }}/mcp</div>
+          <div class="secret mono">{{ base_url }}/mcp</div><button class="btn" type="button" data-copy style="margin-top:8px">Copy address</button>
           <ol style="margin:10px 0 0; padding-left:20px; line-height:1.8; font-size:13px">
             <li>In Claude, open Settings, then Connectors, then Add custom connector.</li>
             <li>Paste the address above and click Connect. Claude will warn that it hasn't vetted the connector; that's normal for any custom connector.</li>
@@ -521,7 +552,7 @@
           </details>
           <details style="margin-top:10px">
             <summary>Advanced: access tokens</summary>
-            <p class="muted">For the folder helper, or an AI that can't sign in. Tokens reach this project only, and are read-only unless you allow writes. AI writes always arrive as drafts.</p>
+            <p class="muted">For the folder helper, or an AI that can't sign in. Tokens reach this project only, and are read-only unless you allow writes. What an AI writes waits for a person to agree. Numbers it reads in pictures count straight away, marked as read by an AI.</p>
             {% if tokens %}
             <div style="overflow-x:auto"><table>
               <tr><th>Name</th><th>Access</th><th>Last used</th><th>Expires</th><th></th></tr>
@@ -661,8 +692,8 @@
         <details style="margin-top:10px">
           <summary>Upload a new version</summary>
           <form method="post" action="/p/{{ state.project_id }}/files" enctype="multipart/form-data" class="stack" style="margin-top:8px">
-            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ f.version }}">
-            <input type="file" name="file" required aria-label="New version of {{ f.name }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ f.version }}"><input type="hidden" name="artifact_id" value="{{ f.artifact_id }}">
+            <input type="file" name="file" required data-max-mb="{{ max_mb }}" aria-label="New version of {{ f.name }}">
             <label class="muted">What changed, and why?<br><input type="text" name="note" maxlength="500" placeholder="Cut the bull multiple to 16x: 19.2x was above every comp"></label>
             <button class="btn pri" type="submit">Upload version {{ f.version + 1 }}</button>
           </form>
@@ -741,7 +772,28 @@
 
 {% block scripts %}
 <script nonce="{{ request.state.csp_nonce }}">
+// The newest entry is at the bottom. Open there, unless you were reading further up and come
+// back to the same session from a form or a link.
+(() => {
+  const wb = document.querySelector(".wb"), key = "relay-scroll-{{ state.project_id }}", phone = matchMedia("(max-width: 680px)");
+  const box = () => phone.matches ? document.scrollingElement : document.querySelector(".wb-center");
+  const session = () => wb.dataset.view === "session" && !(phone.matches && wb.dataset.pane !== "main");
+  window.relayAtEnd = () => session() && box().scrollHeight - box().scrollTop - box().clientHeight < 80;
+  window.relayToEnd = () => { if (session()) box().scrollTop = box().scrollHeight; };
+  let saved = null, posted = false;
+  try { saved = JSON.parse(sessionStorage.getItem(key)); sessionStorage.removeItem(key); } catch (e) { /* private mode */ }
+  let here = false;
+  try { here = new URL(document.referrer).pathname.startsWith("/p/{{ state.project_id }}"); } catch (e) { /* came from elsewhere */ }
+  if (session() && here && saved !== null) box().scrollTop = saved; else window.relayToEnd();
+  document.addEventListener("submit", e => { posted = e.target.matches(".wb-compose"); }, true);
+  addEventListener("pagehide", () => {
+    if (!session() || posted || window.relayAtEnd()) return;
+    try { sessionStorage.setItem(key, JSON.stringify(box().scrollTop)); } catch (e) { /* private mode */ }
+  });
+})();
 document.addEventListener("click", (e) => {
+  const x = e.target.closest("[data-dismiss]");
+  if (x) x.parentElement.remove();
   if (e.target.id === "copy-brief") navigator.clipboard.writeText(document.getElementById("brief").value).then(() => { e.target.textContent = "Copied"; });
 });
 // Live updates: when anything changes in the project, refresh the three panes in place.
@@ -787,7 +839,11 @@ document.addEventListener("click", (e) => {
     for (const id of Object.keys(waiting)) {
       const cur = document.getElementById(id);
       if (cur && inUse(cur)) continue;
-      if (cur) { cur.innerHTML = waiting[id]; window.relayTimes(cur); }
+      if (cur) {
+        const follow = id === "wb-timeline" && window.relayAtEnd();
+        cur.innerHTML = waiting[id]; window.relayTimes(cur);
+        if (follow) window.relayToEnd();
+      }
       delete waiting[id];
     }
   }
