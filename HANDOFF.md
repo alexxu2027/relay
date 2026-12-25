@@ -272,7 +272,7 @@ Alex asked for repeated review and improvement, with commits as needed. The scor
 
 **Round 7, charts and page headers: done.** `extract.py` (`_charts`, `_docx_edges`), `packages/artifacts/tests/test_outside_the_text.py`. PowerPoint charts, and headers, footers, notes and text boxes in Word, are now checked for old numbers. On the real Sphere files this found a page header and two chart entries in the older versions that still had the old price target; the current versions are fine.
 
-## 2026-12-24: numbers inside pictures (branch `picture-numbers`, pushed, not merged, not live)
+## 2026-12-24: numbers inside pictures (merged and live 2026-12-24)
 
 `relay_artifacts/pictures.py`, `relay_api/pictures.py`, migration `b2e6f4a9d1c8`, ADR 0033, AI tools `open_picture` and `save_picture_numbers`, `tests/test_pictures.py`, `packages/artifacts/tests/test_picture_files.py`. Checked on real files through a temporary public address: the four charts in the real write-up are found and handed over, logos are left out.
 
@@ -300,6 +300,8 @@ Left alone: reloading the page that shows a new access token can make a second t
 Not a bug: a minus sign is ignored when matching, on purpose, because decks write a cost of 45 as "($45m)".
 
 Not checked yet: Claude on the web, a real deck, a real phone.
+
+Alex chose to merge before the Claude test (`docs/picture-test.md`), so that test is still to do, now on the live site or a test copy. Backup from just before: `relay-20261224-202319`.
 
 Work on this branch happens in its own folder (`git worktree`), because the live site runs from the main one and restarts by itself.
 
